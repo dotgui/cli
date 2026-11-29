@@ -15,12 +15,14 @@ import { success, fail, warn, info, c } from '../lib/ui.js'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const HOME = os.homedir()
 
-// Locate the bundled skill source (gui-skills/) — walk up like the linter does.
+// Locate the bundled skill source — walk up like the linter does. The dotgui
+// skill lives at gui-skills/create/ (SKILL.md); gui-skills/ itself held it once.
 function resolveSkillSrc(): string | null {
   let dir = HERE
   for (let i = 0; i < 6; i++) {
-    const candidate = path.join(dir, 'gui-skills')
-    if (existsSync(path.join(candidate, 'skill.md'))) return candidate
+    for (const candidate of [path.join(dir, 'gui-skills', 'create'), path.join(dir, 'gui-skills')]) {
+      if (['SKILL.md', 'skill.md'].some((name) => existsSync(path.join(candidate, name)))) return candidate
+    }
     const parent = path.dirname(dir)
     if (parent === dir) break
     dir = parent

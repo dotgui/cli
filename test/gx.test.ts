@@ -1,0 +1,323 @@
+// The look-and-edit commands on one fixture design (test/fixtures/shop.gui:
+// two screens and a library), in both forms: a folder and a zipped .gui.
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pack, unpack } from '@dotgui/kit/package'
+
+const CLI = path.join(import.meta.dir, '..', 'src', 'cli.ts')
+const FIXTURE = path.join(import.meta.dir, 'fixtures', 'shop.gui')
+const ROOT = mkdtempSync(path.join(tmpdir(), 'gui-gx-'))
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }))
+
+interface Result { out: string; err: string; code: number }
+
+function gui(args: string[], options: { cwd?: string; stdin?: string; env?: Record<string, string> } = {}): Result {
+  const proc = Bun.spawnSync(['bun', 'run', CLI, ...args], {
+    cwd: options.cwd ?? ROOT,
+    env: { ...process.env, ...options.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+    stdin: options.stdin === undefined ? 'ignore' : Buffer.from(options.stdin),
+  })
+  return { out: proc.stdout.toString(), err: proc.stderr.toString(), code: proc.exitCode ?? 0 }
+}
+
+function ok(args: string[], options?: Parameters<typeof gui>[1]): string {
+  const result = gui(args, options)
+  if (result.code !== 0) throw new Error(`gui ${args.join(' ')} failed (${result.code}):\n${result.err}${result.out}`)
+  return result.out
+}
+
+const read = (file: string) => readFileSync(path.join(FIXTURE, file), 'utf8')
+
+function makeZip(file: string): void {
+  writeFileSync(file, pack({
+    xml: read('design.guix'),
+    documents: { 'design.guix': read('design.guix'), 'settings.guix': read('settings.guix') },
+    primary: 'design.guix',
+    library: read('library.guix'),
+    assets: {},
+  }))
+}
+
+let counter = 0
+
+/** A fresh copy of the design in one form; `screen()` and `library()` read it back. */
+function fresh(form: 'folder' | 'zip') {
+  counter += 1
+  if (form === 'folder') {
+    const dir = path.join(ROOT, `folder-${counter}.gui`)
+    cpSync(FIXTURE, dir, { recursive: true })
+    return {
+      design: dir,
+      edit: [dir],
+      screen: (name = 'design.guix') => readFileSync(path.join(dir, name), 'utf8'),
+      library: () => readFileSync(path.join(dir, 'library.guix'), 'utf8'),
+    }
+  }
+  const file = path.join(ROOT, `zip-${counter}.gui`)
+  makeZip(file)
+  const pkg = () => unpack(new Uint8Array(readFileSync(file)))
+  return {
+    design: file,
+    // Edits skip the preview redraw, except in the test that checks it.
+    edit: [file, '--no-preview'],
+    screen: (name = 'design.guix') => pkg().documents![name],
+    library: () => pkg().library!,
+  }
+}
+
+for (const form of ['folder', 'zip'] as const) {
+  describe(`${form} form: look`, () => {
+    const d = fresh(form)
+
+    test('map and screens', () => {
+      const map = ok(['map', d.design])
+      expect(map).toContain('design.guix "Cart" · root 2 col "Screen" 390×844')
+      expect(map).toContain('other screens (look or edit with --screen <name>): settings.guix')
+      expect(ok(['screens', d.design])).toContain('settings.guix "Settings"')
+    })
+
+    test('outline', () => {
+      const out = ok(['outline', d.design])
+      expect(out).toContain('2.0 row "Header"')
+      expect(out).toContain('2.3 instance button label="Checkout"')
+      expect(ok(['outline', d.design, '2.1', '--depth', '0'])).toBe('2.1 col "Card" fill×· (+2 inside)\n')
+    })
+
+    test('find by selector, text, value, in the library and on every screen', () => {
+      expect(ok(['find', d.design, 'text[fill="#6B7280"]']).trim().split('\n')).toHaveLength(3)
+      expect(ok(['find', d.design, '-t', 'sneak'])).toContain('2.1.0 text "Sneakers" · in "Screen" › "Card"')
+      expect(ok(['find', d.design, '-v', '$gap'])).toContain('gap="$gap"')
+      expect(ok(['find', d.design, 'component', '--lib'])).toContain('lib:2.0 component')
+      const all = ok(['find', d.design, '--screen', 'all', 'instance'])
+      expect(all).toContain('design.guix:\n  2.3 instance')
+      expect(all).toContain('settings.guix:\n  0.1 instance')
+    })
+
+    test('show and inspect', () => {
+      expect(ok(['show', d.design, '2.0', '--depth', '0'])).toContain('<!-- 2 inside: gui show 2.0 -->')
+      const inspect = ok(['inspect', d.design, '2.3'])
+      expect(inspect).toContain('component button "Button" (library)')
+      expect(inspect).toContain('prop label:string = "Checkout"')
+      expect(ok(['inspect', d.design, '2.0.0'])).toContain('fill = $ink → #111827')
+    })
+
+    test('refs, tokens, styles, components, hardcoded', () => {
+      expect(ok(['refs', d.design, 'ink'])).toContain('token $ink: 3 uses')
+      expect(ok(['tokens', d.design, '--type', 'color'])).toContain('$primary color #2563EB (library)')
+      expect(ok(['styles', d.design])).toContain('text-style "Body" 16/22 · 5 uses')
+      expect(ok(['components', d.design])).toContain('button "Button" props: label:string (library) · 1 instance')
+      expect(ok(['hardcoded', d.design])).toContain('#6b7280 ×3 (fill) first at 2.0.1')
+    })
+
+    test('context and spec', () => {
+      const context = ok(['context', d.design, 'make the card corners rounder'])
+      expect(context).toContain('## Open screen: design.guix')
+      expect(context).toContain('## Layers matching card, corner, rounder')
+      expect(ok(['spec', 'radius'])).toContain('`radius`')
+    })
+
+    test('another screen with --screen', () => {
+      expect(ok(['outline', d.design, '--screen', 'settings'])).toContain('0 col "Settings"')
+      expect(ok(['map', d.design, '--screen', 'Settings'])).toContain('settings.guix "Settings"')
+    })
+
+    test('lint', () => {
+      expect(ok(['lint', d.design])).toContain('design.guix: lint clean')
+      expect(ok(['lint', d.design, '--screen', 'settings'])).toContain('settings.guix: lint clean')
+    })
+
+    test('errors are one line', () => {
+      const result = gui(['show', d.design, '9.9'])
+      expect(result.code).toBe(1)
+      expect(result.err).toBe('gui: no node at 9.9; handles shift after inserts, moves and deletes, so look again with gui outline\n')
+    })
+  })
+
+  describe(`${form} form: edit`, () => {
+    let d: ReturnType<typeof fresh>
+    beforeEach(() => {
+      d = fresh(form)
+    })
+
+    test('set and text', () => {
+      expect(ok(['set', ...d.edit, '2.1', 'radius=12', 'p='])).toContain('set radius=12 -p on 2.1')
+      expect(d.screen()).toContain('<col name="Card" w="fill" radius="12" fill="#F3F4F6" gap="4">')
+      expect(ok(['text', ...d.edit, '2.0.1', '3 items'])).toContain('saved; lint-checked, no new errors')
+      expect(d.screen()).toContain('value="3 items"')
+    })
+
+    test('replace and insert (markup as an argument and on stdin)', () => {
+      ok(['replace', ...d.edit, '2.3', '<text name="Note" value="Hi" />'])
+      expect(d.screen()).toContain('<text name="Note" value="Hi" />')
+      expect(ok(['insert', ...d.edit, '2.0', '<text name="Badge" value="Sale" />'])).toContain('inserted → 2.0.2')
+      expect(ok(['insert', ...d.edit, '--after', '2.1', '-'], { stdin: '<rect name="Divider" w="fill" h="1" fill="#E5E7EB" />' })).toContain('inserted → 2.2')
+      expect(d.screen()).toContain('name="Divider"')
+    })
+
+    test('delete and duplicate', () => {
+      ok(['delete', ...d.edit, '2.2'])
+      expect(d.screen()).not.toContain('Card 2')
+      expect(ok(['duplicate', ...d.edit, '2.1'])).toContain('duplicated → 2.2')
+      expect(d.screen().match(/name="Card"/g)).toHaveLength(2)
+    })
+
+    test('move, wrap and unwrap', () => {
+      expect(ok(['move', ...d.edit, '2.0.1', '2.1'])).toContain('moved → 2.1.2')
+      expect(ok(['wrap', ...d.edit, '2.1.0', '2.1.1', '--in', 'row'])).toContain('wrapped in <row> 2.1.0')
+      expect(ok(['unwrap', ...d.edit, '2.0'])).toContain('unwrapped → 2.0')
+      expect(d.screen()).not.toContain('name="Header"')
+    })
+
+    test('tokenize, rename, token', () => {
+      expect(ok(['tokenize', ...d.edit, '#6B7280', 'muted'])).toContain('added $muted = #6B7280; #6B7280 → $muted in 3 places')
+      ok(['rename', ...d.edit, 'surface', 'canvas'])
+      ok(['rename', ...d.edit, 'Body', 'Copy'])
+      expect(ok(['token', ...d.edit, 'gap', '16'])).toContain('updated $gap')
+      expect(ok(['token', ...d.edit, 'accent', 'theme-light=#FFFFFF', 'theme-dark=#000000'])).toContain('added $accent')
+      const screen = d.screen()
+      expect(screen).toContain('fill="$muted"')
+      expect(screen).toContain('fill="$canvas"')
+      expect(screen).toContain('text-style="Copy"')
+      expect(screen).toContain('<number name="gap" value="16" />')
+      expect(screen).toContain('<mode name="theme" values="light dark" default="light"')
+    })
+
+    test('a library token changes in the library', () => {
+      expect(ok(['token', ...d.edit, 'primary', '#1D4ED8'])).toContain('updated $primary in library.guix (every screen follows)')
+      // Only the token's line changes: the library keeps its own formatting.
+      expect(d.library()).toBe(read('library.guix').replace('#2563EB', '#1D4ED8'))
+      expect(d.screen()).toBe(read('design.guix'))
+    })
+
+    test('componentize', () => {
+      expect(ok(['componentize', ...d.edit, '2.1', '--name', 'Item', '--also', '2.2'])).toContain('made component item "Item"')
+      expect(d.screen().match(/<instance component="item"/g)).toHaveLength(2)
+    })
+
+    test('apply several ops at once, and nothing when one fails', () => {
+      const ops = JSON.stringify([{ op: 'set', target: '2.1', attrs: { radius: '16' } }, { op: 'delete', target: '2.2' }])
+      expect(ok(['apply', ...d.edit, ops])).toContain("deleted 2.2 (later siblings' handles shifted)")
+      expect(d.screen()).toContain('radius="16"')
+      const before = d.screen()
+      const failed = gui(['apply', ...d.edit, JSON.stringify([{ op: 'set', target: '2.1', attrs: { radius: '4' } }, { op: 'unwrap', target: '9' }])])
+      expect(failed.code).toBe(1)
+      expect(failed.err).toContain('nothing was written')
+      expect(d.screen()).toBe(before)
+    })
+
+    test('an edit that adds a lint error is not written', () => {
+      const result = gui(['set', ...d.edit, '2.1', 'fill=$nope'])
+      expect(result.code).toBe(1)
+      expect(result.err).toContain('not written: the edit adds 1 lint error')
+      expect(d.screen()).toBe(read('design.guix'))
+    })
+
+    test('edit another screen with --screen', () => {
+      ok(['text', ...d.edit, '--screen', 'settings', '0.0', 'Preferences'])
+      expect(d.screen('settings.guix')).toContain('value="Preferences"')
+      expect(d.screen()).toBe(read('design.guix'))
+    })
+  })
+}
+
+describe('folder form only', () => {
+  test('undo and diff since the first edit', () => {
+    const d = fresh('folder')
+    expect(ok(['diff', d.design])).toContain('no edits yet')
+    ok(['set', d.design, '2.1', 'radius=12'])
+    ok(['text', d.design, '2.0.1', '3 items'])
+    const diff = ok(['diff', d.design])
+    expect(diff).toContain('-     <col name="Card" w="fill" radius="8"')
+    expect(diff).toContain('+     <col name="Card" w="fill" radius="12"')
+    expect(ok(['undo', d.design])).toBe('undid the last edit\n')
+    expect(d.screen()).toContain('value="2 items"')
+    expect(ok(['undo', d.design])).toBe('undid the last edit\n')
+    expect(d.screen()).toBe(read('design.guix'))
+    expect(ok(['undo', d.design])).toBe('nothing to undo\n')
+  })
+
+  test('the screen in the current folder, chosen by $GX_FILE or as the only one', () => {
+    const dir = path.join(ROOT, 'workspace')
+    cpSync(FIXTURE, dir, { recursive: true })
+    rmSync(path.join(dir, 'settings.guix'))
+    cpSync(path.join(FIXTURE, 'settings.guix'), path.join(dir, 'screens', 'settings.guix'))
+    expect(ok(['outline', '--depth', '0'], { cwd: dir })).toBe('2 col "Screen" 390×844 (+10 inside)\n')
+    expect(ok(['outline', '--depth', '0'], { cwd: dir, env: { GX_FILE: 'screens/settings.guix' } })).toBe('0 col "Settings" 390×844 (+2 inside)\n')
+    ok(['set', '2.1', 'radius=12'], { cwd: dir })
+    expect(existsSync(path.join(dir, '.gx', 'base-design.guix'))).toBe(true)
+    ok(['text', '--screen', 'settings', '0.0', 'Prefs'], { cwd: dir })
+    expect(readFileSync(path.join(dir, 'screens', 'settings.guix'), 'utf8')).toContain('value="Prefs"')
+    expect(ok(['lint'], { cwd: dir })).toContain('lint clean')
+  })
+})
+
+describe('zip form only', () => {
+  test('undo points to git', () => {
+    const d = fresh('zip')
+    const result = gui(['undo', d.design])
+    expect(result.code).toBe(1)
+    expect(result.err).toContain('a zipped .gui keeps no edit history')
+  })
+
+  test('an edit refreshes preview.webp unless --no-preview', () => {
+    const d = fresh('zip')
+    const out = ok(['set', d.design, '2.1', 'radius=12'])
+    const pkg = unpack(new Uint8Array(readFileSync(d.design)))
+    if (out.includes('preview updated')) expect(pkg.preview?.length).toBeGreaterThan(0)
+    else expect(out).toContain('preview skipped')
+    ok(['set', d.design, '2.1', 'radius=14', '--no-preview'])
+    expect(unpack(new Uint8Array(readFileSync(d.design))).preview).toEqual(pkg.preview)
+  })
+})
+
+describe('gui diff against git', () => {
+  function repo(name: string): string {
+    const dir = path.join(ROOT, name)
+    rmSync(dir, { recursive: true, force: true })
+    Bun.spawnSync(['mkdir', '-p', dir])
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: dir })
+    return dir
+  }
+  function commit(dir: string): void {
+    Bun.spawnSync(['git', 'add', '-A'], { cwd: dir })
+    Bun.spawnSync(['git', '-c', 'user.email=test@example.com', '-c', 'user.name=test', 'commit', '-qm', 'design'], { cwd: dir })
+  }
+
+  for (const form of ['folder', 'zip'] as const) {
+    test(`${form}: what a designer changed, in a few lines`, () => {
+      const dir = repo(`git-${form}`)
+      const design = path.join(dir, 'app.gui')
+      if (form === 'folder') cpSync(FIXTURE, design, { recursive: true })
+      else makeZip(design)
+      commit(dir)
+      expect(ok(['diff', design, 'HEAD'])).toBe('no changes since HEAD\n')
+      const edit = form === 'zip' ? [design, '--no-preview'] : [design]
+      ok(['set', ...edit, '2.1', 'radius=12'])
+      ok(['delete', ...edit, '2.0.1'])
+      ok(['token', ...edit, 'primary', '#1D4ED8'])
+      ok(['insert', ...edit, '2', '<text name="Total" value="$132" />'])
+      if (form === 'folder') writeFileSync(path.join(design, 'profile.guix'), '<gui version="0.4.4" name="Profile"><col w="390" h="844" /></gui>')
+      const diff = ok(['diff', design, 'HEAD'])
+      expect(diff).toContain('Card: radius 8→12 · 2.1')
+      expect(diff).toContain('Header: Subtitle removed')
+      expect(diff).toContain('Screen: Total added · 2.4')
+      expect(diff).toContain('token $primary #2563EB→#1D4ED8')
+      if (form === 'folder') expect(diff).toContain('new screen: Profile (profile.guix)')
+      expect(diff.split('\n').length).toBeLessThan(15)
+      expect(ok(['diff', design, 'HEAD', '--raw'])).toContain('-     <col name="Card" w="fill" radius="8"')
+      if (form === 'zip') expect(ok(['diff', design])).toBe(diff)
+    })
+  }
+
+  test('a ref that does not exist, and a design that is new since', () => {
+    const dir = repo('git-new')
+    writeFileSync(path.join(dir, 'readme'), 'x')
+    commit(dir)
+    const design = path.join(dir, 'app.gui')
+    makeZip(design)
+    expect(ok(['diff', design, 'HEAD'])).toContain("isn't in git at HEAD: it's new (2 screens)")
+    expect(gui(['diff', design, 'nope']).err).toContain('no commit nope')
+  })
+})

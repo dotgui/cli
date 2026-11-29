@@ -1,0 +1,24 @@
+<gui version="0.4.4" name="Cart">
+  <tokens>
+    <color name="surface" value="#FFFFFF" />
+    <number name="gap" value="12" />
+  </tokens>
+  <styles>
+    <text-style name="Body" font-size="16" line-height="22" />
+  </styles>
+  <col name="Screen" w="390" h="844" fill="$surface" gap="$gap" p="16">
+    <row name="Header" w="fill" gap="8">
+      <text name="Title" value="Your cart" text-style="Title" fill="$ink" />
+      <text name="Subtitle" value="2 items" text-style="Body" fill="#6B7280" />
+    </row>
+    <col name="Card" w="fill" radius="8" fill="#F3F4F6" p="12" gap="4">
+      <text value="Sneakers" text-style="Body" fill="$ink" />
+      <text value="$120" text-style="Body" fill="#6B7280" />
+    </col>
+    <col name="Card 2" w="fill" radius="8" fill="#F3F4F6" p="12" gap="4">
+      <text value="Socks" text-style="Body" fill="$ink" />
+      <text value="$12" text-style="Body" fill="#6B7280" />
+    </col>
+    <instance component="button" label="Checkout" />
+  </col>
+</gui>
