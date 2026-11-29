@@ -5,7 +5,7 @@
     "": {
       "name": "@dotgui/cli",
       "dependencies": {
-        "@dotgui/kit": "^0.4.1",
+        "@dotgui/kit": "^0.4.2",
         "@dotgui/render": "^0.4.0",
         "@inquirer/prompts": "^7.0.0",
         "chalk": "^5.3.0",
@@ -20,7 +20,7 @@
     },
   },
   "packages": {
-    "@dotgui/kit": ["@dotgui/kit@0.4.1", "", { "dependencies": { "@dotgui/render": "^0.4.0", "@xmldom/xmldom": "^0.9.10", "fflate": "^0.8.3" }, "optionalDependencies": { "gui-optimizer": "*" }, "bin": { "gui-score": "src/score/cli.ts" } }, "sha512-ZYHFe3qNAIrwAfIsMspJ97AO6GiR44/eJkDhNW2j7q+XGzzwmyrFudSpYW7oo0YAzDbwZ86usuK6ezaSOaxIKQ=="],
+    "@dotgui/kit": ["@dotgui/kit@0.4.2", "", { "dependencies": { "@dotgui/render": "^0.4.0", "@xmldom/xmldom": "^0.9.10", "fflate": "^0.8.3" }, "optionalDependencies": { "gui-optimizer": "*" }, "bin": { "gui-score": "src/score/cli.ts" } }, "sha512-r0xWXUVyxY24feCHYrc3fmp0dX0umvBQUxUIIhx/B/OwZ5WqBYfxaasrQ9OrN2UKNnnd1T0nqWPrm95xFY30rA=="],
 
     "@dotgui/render": ["@dotgui/render@0.4.0", "", {}, "sha512-3YcC8PWROwf25eV1vM6fzXze86jjOmuUkfSnPZ/elxgUU6mFFtKf8PxogyCHB1EHn7UrYEzdN/BR0N9zHT4Hkw=="],
 
