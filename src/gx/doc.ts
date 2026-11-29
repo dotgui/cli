@@ -508,6 +508,9 @@ function writeFolder(ws: Workspace, next: string, nextLibrary: string | undefine
   const nextStep = String((Number(steps.at(-1)?.split('-')[0] ?? 0) || 0) + 1).padStart(4, '0')
   writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}`), ws.markup)
   if (nextLibrary !== undefined && ws.library) {
+    // The library before its first edit, for diff (one for every screen).
+    const libraryBase = path.join(ws.dir, '.gx', LIBRARY_BASE)
+    if (!existsSync(libraryBase)) writeFileSync(libraryBase, ws.library.markup)
     // Undone with the screen's step (see undo).
     writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}${LIBRARY_STEP}`), ws.library.markup)
     writeAtomic(path.join(ws.dir, LIBRARY_FILE), nextLibrary)
@@ -541,6 +544,15 @@ function undoFolder(ws: Workspace): boolean {
 
 export function baseMarkup(ws: Workspace): string | null {
   return ws.store.base(ws)
+}
+
+const LIBRARY_BASE = 'base-library'
+
+/** The library before the first edit that changed it, in a folder; null when none has. */
+export function baseLibrary(ws: Workspace): string | null {
+  if (ws.store.kind !== 'folder') return null
+  const base = path.join(ws.dir, '.gx', LIBRARY_BASE)
+  return existsSync(base) ? readFileSync(base, 'utf8') : null
 }
 
 function baseFolder(ws: Workspace): string | null {

@@ -228,14 +228,23 @@ describe('folder form only', () => {
     expect(ok(['diff', d.design])).toContain('no edits yet')
     ok(['set', d.design, '2.1', 'radius=12'])
     ok(['text', d.design, '2.0.1', '3 items'])
-    const diff = ok(['diff', d.design])
-    expect(diff).toContain('-     <col name="Card" w="fill" radius="8"')
-    expect(diff).toContain('+     <col name="Card" w="fill" radius="12"')
+    // A short list by default, like gui diff <ref>; --raw for the line diff.
+    expect(ok(['diff', d.design])).toBe('Subtitle: value "2 items"→"3 items" · 2.0.1\nCard: radius 8→12 · 2.1\n')
+    const raw = ok(['diff', d.design, '--raw'])
+    expect(raw).toContain('-     <col name="Card" w="fill" radius="8"')
+    expect(raw).toContain('+     <col name="Card" w="fill" radius="12"')
     expect(ok(['undo', d.design])).toBe('undid the last edit\n')
     expect(d.screen()).toContain('value="2 items"')
     expect(ok(['undo', d.design])).toBe('undid the last edit\n')
     expect(d.screen()).toBe(read('design.guix'))
     expect(ok(['undo', d.design])).toBe('nothing to undo\n')
+  })
+
+  test('diff since the first edit includes a library change', () => {
+    const d = fresh('folder')
+    ok(['token', d.design, 'primary', '#1D4ED8'])
+    ok(['set', d.design, '2.1', 'radius=12'])
+    expect(ok(['diff', d.design])).toBe('Cart (design.guix):\n  Card: radius 8→12 · 2.1\nlibrary:\n  token $primary #2563EB→#1D4ED8\n')
   })
 
   test('the screen in the current folder, chosen by $GX_FILE or as the only one', () => {

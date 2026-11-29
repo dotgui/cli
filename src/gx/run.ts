@@ -6,11 +6,11 @@ import './dom'
 import { readFileSync } from 'node:fs'
 import { diffHunks, diffLines } from '@dotgui/kit/diff'
 import { CMD } from './name'
-import { baseMarkup, compactMarkup, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, parse, save, undo, type Workspace } from './doc'
+import { baseLibrary, baseMarkup, compactMarkup, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, parse, save, undo, type Workspace } from './doc'
 import { runOp, type Op } from './edit'
 import { specCommand } from './spec'
 import { contextCommand } from './context'
-import { gitDiffCommand } from './changes'
+import { describeSnapshots, gitDiffCommand } from './changes'
 import {
   componentsCommand,
   findCommand,
@@ -55,7 +55,7 @@ edit      ${g} set${design} <target> key=value… (key= removes)   target: handl
           ${g} componentize <handle> --name "Card" [--also 3.1,3.2]  make it a component; the copies become instances (differences become props)
           ${g} apply '<json ops>'          several edits at once: [{"op":"set","target":"4.0.1","attrs":{"fill":"$primary"}}, …]
 check     ${g} lint${design}                     lint the screen against its library
-          ${g} diff${design}                     what changed since the first edit (a folder) or since git HEAD (a zipped .gui)
+          ${g} diff${design}                     what changed since the first edit (a folder) or since git HEAD (a zipped .gui); --raw for lines
           ${g} diff${design} <git ref>           what changed since a commit: "Card: radius 8→12", "new screen: Settings" (--raw for lines)
           ${g} undo${design}                     put back the last edit (folders only; a zipped .gui's history is git)
 format    ${g} spec [tag|attribute]        the element reference, one tag or attribute at a time
@@ -205,14 +205,31 @@ export function prettyDocument(markup: string): string {
   return doc ? compactMarkup(doc.documentElement, { full: true }) : markup
 }
 
-/** gx's diff: the open screen against its version before the first edit. */
-function editDiff(ws: Workspace, limit: number | undefined): string[] {
+/**
+ * A folder's diff: the open screen (and the library, if an edit changed it)
+ * against its version before the first edit. A short list of changes like
+ * `gui diff <ref>` gives; --raw for gx's line diff.
+ */
+function editDiff(ws: Workspace, options: { limit?: number; raw?: boolean }): string[] {
   const base = baseMarkup(ws)
-  if (base === null || base === ws.markup) return [`no edits yet${CMD === 'gx' ? '' : `; ${CMD} diff <design> HEAD compares with git`}`]
-  const hunks = diffHunks(diffLines(prettyDocument(base), prettyDocument(ws.markup)), 1)
-  const lines = hunks.flatMap((hunk) => ['@@', ...hunk.lines.map((line) => `${line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '} ${line.text}`)])
-  const max = limit ?? 80
-  return lines.length > max ? [...lines.slice(0, max), `… +${lines.length - max} more lines; pass --limit`] : lines
+  const libraryBase = baseLibrary(ws)
+  const library = ws.library?.markup
+  const screenChanged = base !== null && base !== ws.markup
+  const libraryChanged = libraryBase !== null && libraryBase !== library
+  if (!screenChanged && !libraryChanged) return [`no edits yet${CMD === 'gx' ? '' : `; ${CMD} diff <design> HEAD compares with git`}`]
+  if (options.raw) {
+    const hunks = diffHunks(diffLines(prettyDocument(base ?? ws.markup), prettyDocument(ws.markup)), 1)
+    const lines = hunks.flatMap((hunk) => ['@@', ...hunk.lines.map((line) => `${line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '} ${line.text}`)])
+    const max = options.limit ?? 80
+    return lines.length > max ? [...lines.slice(0, max), `… +${lines.length - max} more lines; pass --limit`] : lines
+  }
+  const lines = describeSnapshots(
+    { screens: { [ws.name]: base ?? ws.markup }, library: libraryBase ?? library },
+    { screens: { [ws.name]: ws.markup }, library },
+    { pretty: prettyDocument },
+  )
+  const max = options.limit ?? 40
+  return lines.length > max ? [...lines.slice(0, max), `… +${lines.length - max} more; pass --limit, or --raw for the line diff`] : lines
 }
 
 /** Runs one command; its answer is a few lines. Throws GxError with a one-line message. */
@@ -233,7 +250,7 @@ export async function run(argv: string[]): Promise<string[]> {
     const ref = args.positional[0]
     if (ref === undefined) {
       const ws = loadDesign(target, options)
-      if (ws.store.kind === 'folder') return editDiff(ws, limit)
+      if (ws.store.kind === 'folder') return editDiff(ws, { limit, raw: args.flags.has('raw') })
       return gitDiffCommand(target, 'HEAD', { ...options, raw: args.flags.has('raw'), limit, pretty: prettyDocument })
     }
     return gitDiffCommand(target, ref, { ...options, raw: args.flags.has('raw'), limit, pretty: prettyDocument })
