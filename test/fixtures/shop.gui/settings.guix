@@ -1,0 +1,6 @@
+<gui version="0.4.4" name="Settings">
+  <col name="Settings" w="390" h="844" fill="#FFFFFF" p="16" gap="8">
+    <text name="Heading" value="Settings" text-style="Title" fill="$ink" />
+    <instance component="button" label="Save" />
+  </col>
+</gui>

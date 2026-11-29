@@ -1,0 +1,17 @@
+<gui version="0.4.4" name="Library">
+  <tokens>
+    <color name="primary" value="#2563EB" />
+    <color name="ink" value="#111827" />
+  </tokens>
+  <styles>
+    <text-style name="Title" font-size="24" line-height="30" font-weight="700" />
+  </styles>
+  <components>
+    <component id="button" name="Button">
+      <props><prop name="label" type="string" target="button-label" /></props>
+      <row w="fill" h="48" radius="8" fill="$primary" align="center">
+        <text id="button-label" value="Go" fill="#FFFFFF" text-style="Title" />
+      </row>
+    </component>
+  </components>
+</gui>

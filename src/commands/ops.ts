@@ -6,7 +6,6 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync } from 
 import path from 'path'
 import { readPackage, writePackage, extractToTemp, type GuiPackage } from '../lib/package.js'
 import { lintMarkup, type LintIssue } from '@dotgui/kit/lint'
-import { autofixMarkup } from '@dotgui/kit/autofix'
 import { rasterize } from '@dotgui/kit/rasterize'
 import { success, fail, warn, c } from '../lib/ui.js'
 
@@ -113,30 +112,12 @@ export async function writeCommand(file: string, opts: { noPreview?: boolean; js
   }
 }
 
-// ── lint ───────────────────────────────────────────────────────────────────---
-export async function lintCommand(file: string, opts: { fix?: boolean; json?: boolean }) {
-  const abs = resolve(file)
-  const pkg = readPackage(abs)
-
-  if (opts.fix) {
-    const fixed = autofixMarkup(pkg.xml)
-    if (fixed.fixes.length > 0) {
-      pkg.xml = fixed.xml
-      writePackage(abs, pkg)
-      if (!opts.json) { success(`autofixed ${fixed.fixes.length} issue(s)`); for (const f of fixed.fixes) console.log(`  ${c.dim('·')} ${f}`) }
-    } else if (!opts.json) {
-      console.log(c.dim('  nothing to autofix'))
-    }
-  }
-
-  const result = lintMarkup(pkg.xml, { library: siblingLibrary(abs) })
-  if (!result.ran) { warn('linter not found — skipped'); return }
-
-  if (opts.json) { console.log(JSON.stringify(result.issues, null, 2)) }
-  else if (result.issues.length === 0) { success('lint clean') }
-  else { printIssues(result.issues); console.log(c.dim(`  ${result.errors.length} error(s), ${result.issues.length - result.errors.length} warning(s)`)) }
-
-  if (!result.ok) process.exit(1)
+// ── lint ──────────────────────────────────────────────────────────────────---
+// Lives in lint.ts, beside the edit commands' design loader.
+export async function lintCommand(file: string | undefined, opts: { fix?: boolean; json?: boolean; screen?: string; limit?: string }) {
+  const { lintDesign } = await import('./lint.js')
+  const limit = opts.limit === undefined ? undefined : Number(opts.limit)
+  return lintDesign(file, { fix: opts.fix, json: opts.json, screen: opts.screen, limit: Number.isInteger(limit) ? limit : undefined })
 }
 
 // ── add / rm / set-preview ──────────────────────────────────────────────────--

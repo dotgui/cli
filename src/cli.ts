@@ -10,9 +10,18 @@ import { openCommand } from './commands/open.js'
 import { renderCommand } from './commands/render.js'
 import { setupCommand, skillCommand } from './commands/setup.js'
 import { version as VERSION } from '../package.json'
+import { GX_COMMANDS, gxCommand, GX_HELP } from './commands/gx.js'
 
 // Best-effort cleanup of any stray extract dirs from a crashed run.
 sweepCache()
+
+// The fine-grained look-and-edit commands (Popover's gx) parse their own
+// arguments (handles, key=value pairs, markup on stdin), so they skip commander.
+const [, , first] = process.argv
+if (first && GX_COMMANDS.has(first)) {
+  await gxCommand(process.argv.slice(2))
+  process.exit(process.exitCode ?? 0)
+}
 
 const program = new Command()
 program
@@ -20,10 +29,12 @@ program
   .description('dotgui toolchain — read, edit, lint, render, and package .gui files')
   .version(VERSION, '-v, --version')
 
+program.addHelpText('after', GX_HELP)
+
 // ── Edit markup ──────────────────────────────────────────────────────────────
 program
   .command('read <file>')
-  .description('print the markup (or --assets / --preview / --asset to look inside)')
+  .description('print the whole markup (or --assets / --preview / --asset); to look at a part, use outline/find/show')
   .option('--assets', 'list asset names and sizes')
   .option('--preview', 'extract the preview, print a viewable path')
   .option('--asset <name>', 'extract one asset, print a viewable path')
@@ -39,9 +50,11 @@ program
 
 // ── Check ──────────────────────────────────────────────────────────────────--
 program
-  .command('lint <file>')
-  .description('validate the markup (non-zero exit on errors)')
+  .command('lint [design]')
+  .description('validate a screen against its library (non-zero exit on errors); no design: the screen in this folder')
   .option('--fix', 'apply deterministic autofix and write back')
+  .option('--screen <name>', 'another screen of the design')
+  .option('--limit <n>', 'show at most n kinds of issue')
   .option('--json', 'machine-readable output')
   .action((file, opts) => lintCommand(file, opts))
 

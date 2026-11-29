@@ -41,14 +41,84 @@ You never unzip it by hand. `gui` treats a `.gui` like a folder — read the mar
 
 ## Commands
 
-### Edit the markup
+### Look and edit in small steps (start here)
+
+An agent rarely needs the whole file. These commands answer in a few lines and
+change one thing at a time, so a big design never has to be read or rewritten
+whole. A layer's **handle** is its path from `<gui>`, like `2.1.0` (library
+nodes read `lib:2.1.0`); handles shift after inserts, moves and deletes, so look
+again after one.
+
+```bash
+gui outline app.gui                    # the layer tree with handles (--depth N, or a handle to start from)
+gui find app.gui 'instance[component=button]'   # CSS selector · -t "copy" text and names · -v "#3B82F6" any value
+gui inspect app.gui 2.1                # one layer, tokens/styles/props resolved
+gui show app.gui 2.1 --depth 2         # its markup, compact
+gui map app.gui                        # the screen at a glance; screens, refs, tokens, styles, components, hardcoded
+gui context app.gui "make the cards rounder"     # what one edit needs, in one answer
+
+gui set app.gui 2.1 radius=12 fill='$surface'    # key= removes an attribute; target: handles or a selector
+gui text app.gui 2.0.1 "3 items"
+gui insert app.gui 2.0 '<text name="Badge" value="Sale" />'      # or --after/--before <handle>; markup on stdin with -
+gui replace|delete|duplicate|move|wrap|unwrap …
+gui tokenize app.gui '#6B7280' muted   # a raw colour → a token, everywhere
+gui rename app.gui surface canvas      # a token, component or style, and every use
+gui token app.gui primary '#1D4ED8'    # add or change a token (a library token changes in the library)
+gui componentize app.gui 2.1 --name Card --also 2.2
+gui apply app.gui '[{"op":"set","target":"2.1","attrs":{"radius":"12"}}, …]'   # several edits, all or nothing
+gui spec radius                        # the element reference, one tag or attribute at a time
+```
+
+Every edit is lint-checked first: **an edit that adds a lint error isn't
+written**, and the errors are the answer (`--force` writes anyway). Any command
+takes `--screen <name>` for another screen of the design (`find --screen all`
+searches them all). `gui outline --help` prints the full guide.
+
+**Which design.** The first argument may be a zipped `app.gui`, a folder-form
+`app.gui/`, a folder of `.guix` files, or one `.guix`. Leave it out to work on
+the screen in the current folder: the only `.guix` there (besides
+`library.guix`), `design.guix`, `--file <path>`, or `$GX_FILE`. A zipped `.gui`
+is read in memory; an edit repacks it and redraws `preview.webp` the way
+`gui write` does (`--no-preview` skips the redraw).
+
+### What changed
+
+```bash
+gui diff app.gui HEAD          # since a commit: what a designer changed, in a few lines
+gui diff app.gui main --raw    # the line diff of the markup instead
+gui diff app.gui               # a zipped .gui: since HEAD · a folder: since its first edit
+gui undo app.gui/              # put back the last edit (folders only)
+```
+
+```
+Card: radius 8→12 · 2.1
+Header: Subtitle removed
+Screen: Total added · 2.4
+token $primary #2563EB→#1D4ED8
+new screen: Profile (profile.guix)
+```
+
+`gui diff <ref>` reads the design at that commit from git (git must be on the
+PATH; nothing else is called). The handle after `·` is where the layer is now.
+
+**Undo** keeps a history only for the folder form (under `.gx/`, which a
+folder-form `.gui` ignores). A zipped `.gui` keeps none: it is one file you
+commit, a history beside it would litter the repo, and edits that would break it
+are never written anyway. Its history is git: `gui diff app.gui` shows what
+changed since HEAD, and `git checkout -- app.gui` puts it back.
+
+### Read and write the whole markup
 
 ```bash
 gui read  app.gui            # print the markup
 gui write app.gui            # read markup from stdin → lint → repack → regenerate preview
 ```
 
-`gui write` is the save step: it lints, **exits non-zero with the errors** if the markup is invalid (nothing is written), and on success repacks the zip and regenerates `preview.webp` so it always matches. Pass `--no-preview` to skip the render for speed.
+`gui write` is the save step for a new design or a rewrite: it lints, **exits
+non-zero with the errors** if the markup is invalid (nothing is written), and on
+success repacks the zip and regenerates `preview.webp` so it always matches.
+Pass `--no-preview` to skip the render for speed. To change part of an existing
+design, the commands above are smaller and safer.
 
 ### Assets & preview (folder-like)
 
@@ -66,7 +136,7 @@ gui set-preview app.gui shot.webp
 ### Check
 
 ```bash
-gui lint app.gui            # validate only
+gui lint app.gui            # validate a screen against its library (--screen for another; no argument: the screen here)
 gui lint app.gui --fix      # apply deterministic autofix, write back
 ```
 
@@ -126,7 +196,7 @@ After setup, ask any of those tools for a UI "in gui" and it builds it — picki
 
 - **Ephemeral shadow dir** — every asset/markup command unzips → changes → rezips → **deletes** the working dir before exiting. No leftover folders.
 - **Self-cleaning** — the shadow dir lives in one fixed cache (`~/.cache/dotgui/`); on startup `gui` sweeps any stray dir older than a few hours, so a crashed command can't litter your filesystem.
-- **Lint gates everything** — `write`, `add`, `set-preview`, and `pack` all lint before committing. Invalid markup never gets packaged; the command exits non-zero with structured errors.
+- **Lint gates everything** — `write`, `pack` and every edit command lint before committing. Invalid markup never gets packaged; the command exits non-zero with structured errors.
 - **Preview stays in sync** — `gui write` regenerates `preview.webp` on every successful save.
 
 ---
@@ -148,5 +218,4 @@ After setup, ask any of those tools for a UI "in gui" and it builds it — picki
 ## Roadmap
 
 - `gui mount app.gui` — a live folder that auto-syncs back into the zip (the only persistent mode; cleans up on unmount).
-- `gui diff a.gui b.gui` — structural diff.
 - `gui pull <figma-url>` / `gui push app.gui <figma-url>` — Figma round-trip.
