@@ -4,7 +4,8 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pack, unpack } from '@dotgui/kit/package'
+import { pack, unpack, type GuiPackage } from '@dotgui/kit/package'
+import { rasterize } from '@dotgui/kit/rasterize'
 
 const CLI = path.join(import.meta.dir, '..', 'src', 'cli.ts')
 const FIXTURE = path.join(import.meta.dir, 'fixtures', 'shop.gui')
@@ -262,6 +263,16 @@ describe('folder form only', () => {
   })
 })
 
+/** A preview.webp as kit's previewImage writes it: lossy (VP8), 2× the 390-wide screen, and `ratio` times smaller than the lossless render. */
+async function expectSmallPreview(webp: Uint8Array, pkg: GuiPackage, ratio: number): Promise<void> {
+  expect(String.fromCharCode(...webp.slice(8, 16))).toBe('WEBPVP8 ')
+  const view = new DataView(webp.buffer, webp.byteOffset, webp.byteLength)
+  expect(view.getUint16(26, true) & 0x3fff).toBe(780)
+  const lossless = (await rasterize(pkg, { format: 'webp' })).image!
+  expect(webp.length).toBeLessThan(lossless.length / ratio)
+  expect(webp.length).toBeLessThan(100_000)
+}
+
 describe('zip form only', () => {
   test('undo points to git', () => {
     const d = fresh('zip')
@@ -270,14 +281,25 @@ describe('zip form only', () => {
     expect(result.err).toContain('a zipped .gui keeps no edit history')
   })
 
-  test('an edit refreshes preview.webp unless --no-preview', () => {
+  test('an edit refreshes preview.webp unless --no-preview', async () => {
     const d = fresh('zip')
     const out = ok(['set', d.design, '2.1', 'radius=12'])
     const pkg = unpack(new Uint8Array(readFileSync(d.design)))
-    if (out.includes('preview updated')) expect(pkg.preview?.length).toBeGreaterThan(0)
-    else expect(out).toContain('preview skipped')
+    expect(out).toContain('preview updated')
+    await expectSmallPreview(pkg.preview!, pkg, 1)
     ok(['set', d.design, '2.1', 'radius=14', '--no-preview'])
     expect(unpack(new Uint8Array(readFileSync(d.design))).preview).toEqual(pkg.preview)
+  })
+})
+
+describe('gui write', () => {
+  test('writes a small, lossy preview.webp', async () => {
+    const file = path.join(ROOT, 'written.gui')
+    const rows = Array.from({ length: 12 }, (_, i) => `<row w="fill" h="56" p="8" gap="12" radius="12" fill="linear-gradient(${i * 30}deg, #3B5BFD, #F5F0E8)"><ellipse w="40" h="40" fill="#FF8800" /><text value="Row ${i}: a line of copy" font-size="16" fill="#111827" /></row>`).join('')
+    ok(['write', file], { stdin: `<gui version="0.4.4" name="Rows"><col w="390" h="844" p="16" gap="8" fill="#FFFFFF">${rows}</col></gui>` })
+    const pkg = unpack(new Uint8Array(readFileSync(file)))
+    // Gradients and photos are where lossless grows: here lossy is a fraction of it.
+    await expectSmallPreview(pkg.preview!, pkg, 3)
   })
 })
 

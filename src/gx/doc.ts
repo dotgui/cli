@@ -9,7 +9,7 @@ import { DOMParser, XMLSerializer } from './dom'
 import { lintMarkup, type LintIssue } from '@dotgui/kit/lint'
 import { elementAt, pathOf } from '@dotgui/kit/edit'
 import { getLibrary, type GuiPackage } from '@dotgui/kit/package'
-import { rasterize } from '@dotgui/kit/rasterize'
+import { previewImage } from '@dotgui/kit/rasterize'
 import { readPackage, writePackage } from '../lib/package.js'
 
 export const BOOLEAN_ATTRS = ['clip', 'mask', 'mask-invert', 'wrap', 'abs', 'truncate', 'reverse-z', 'template']
@@ -289,7 +289,7 @@ function packageStore(file: string, options: LoadOptions): Opened {
       if (!dirty) return null
       let note = ''
       if (!options.noPreview) {
-        const result = await rasterize(pkg, { format: 'webp' })
+        const result = await previewImage(pkg)
         if (result.image) {
           pkg.preview = result.image
           note = 'preview updated'

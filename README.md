@@ -197,7 +197,7 @@ After setup, ask any of those tools for a UI "in gui" and it builds it — picki
 - **Ephemeral shadow dir** — every asset/markup command unzips → changes → rezips → **deletes** the working dir before exiting. No leftover folders.
 - **Self-cleaning** — the shadow dir lives in one fixed cache (`~/.cache/dotgui/`); on startup `gui` sweeps any stray dir older than a few hours, so a crashed command can't litter your filesystem.
 - **Lint gates everything** — `write`, `pack` and every edit command lint before committing. Invalid markup never gets packaged; the command exits non-zero with structured errors.
-- **Preview stays in sync** — `gui write` regenerates `preview.webp` on every successful save.
+- **Preview stays in sync** — `gui write` and every edit of a zipped `.gui` redraw `preview.webp`: lossy WebP at quality 80, 2×, at most 1600 px wide (kit's `previewImage`), so a phone screen's preview is tens of KB, not hundreds.
 
 ---
 

@@ -6,7 +6,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync } from 
 import path from 'path'
 import { readPackage, writePackage, extractToTemp, type GuiPackage } from '../lib/package.js'
 import { lintMarkup, type LintIssue } from '@dotgui/kit/lint'
-import { rasterize } from '@dotgui/kit/rasterize'
+import { previewImage } from '@dotgui/kit/rasterize'
 import { success, fail, warn, c } from '../lib/ui.js'
 
 function resolve(file: string): string {
@@ -99,7 +99,7 @@ export async function writeCommand(file: string, opts: { noPreview?: boolean; js
   // keep the old preview and move on (never block a write on it).
   let previewNote = ''
   if (!opts.noPreview) {
-    const res = await rasterize(pkg, { format: 'webp' })
+    const res = await previewImage(pkg)
     if (res.image) { pkg.preview = res.image; previewNote = ' · preview updated' }
     else previewNote = ` · preview skipped (${res.reason === 'no-renderer' ? 'renderer not installed' : 'did not render'})`
   }
