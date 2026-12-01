@@ -219,3 +219,21 @@ After setup, ask any of those tools for a UI "in gui" and it builds it — picki
 
 - `gui mount app.gui` — a live folder that auto-syncs back into the zip (the only persistent mode; cleans up on unmount).
 - `gui pull <figma-url>` / `gui push app.gui <figma-url>` — Figma round-trip.
+
+## Releasing
+
+Bump `version` in `package.json`, publish to npm, then release that same version. Tag that version and push the tag:
+
+```sh
+git tag -a vX.Y.Z -m "One-sentence summary of what changed.
+
+Details…" && git push origin vX.Y.Z
+```
+
+The tag push runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
+which creates a GitHub Release titled `@dotgui/cli X.Y.Z` with the tag message as its notes
+(`Co-Authored-By:` lines dropped; a lightweight tag uses the commit message).
+Keep the first paragraph to one plain-English sentence: the dotgui.org release
+banner shows the Release title plus that sentence. Tags containing `-`
+(`v1.0.0-beta.1`) become prereleases, and a tag that already has a Release is
+left alone.
