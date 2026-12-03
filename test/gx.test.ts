@@ -495,3 +495,14 @@ describe('gui audit', () => {
     expect(ok(['audit', d.design, '--check', 'a11y:b95a'])).toBe('resolved a11y:b95a\ncovered 2 of 2 screens · nothing remains\n')
   })
 })
+
+test('gui similar: repeated layouts across screens, with the component they would become', () => {
+  const d = fresh('folder')
+  const out = ok(['similar', d.design])
+  expect(out).toContain('"Card"  ×2 on 1 screen  (3 layers each)')
+  expect(out).toContain('  props     title (text), price (text)')
+  expect(out).toContain('  make it   gui componentize --screen design.guix 2.1 --name "Card" --also 2.2')
+  expect(out).toEndWith('covered 2 of 2 screens · 1 group\n')
+  expect(ok(['similar', d.design, '2.2'])).toContain('"Card"')
+  expect(JSON.parse(ok(['similar', d.design, '--json'])).groups[0].count).toBe(2)
+})
