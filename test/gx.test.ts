@@ -506,3 +506,13 @@ test('gui similar: repeated layouts across screens, with the component they woul
   expect(ok(['similar', d.design, '2.2'])).toContain('"Card"')
   expect(JSON.parse(ok(['similar', d.design, '--json'])).groups[0].count).toBe(2)
 })
+
+test('gui values: colours, type and spacing by how they are used', () => {
+  const d = fresh('folder')
+  const out = ok(['values', d.design])
+  expect(out).toContain('$ink          #111827  ×4 on 2   heading ×2 · body ×2')
+  expect(out).toContain('      on #f3f4f6 4.4:1 ✗ below 4.5:1 (design.guix 2.1.1, design.guix 2.2.1)')
+  expect(out).toEndWith('covered 2 of 2 screens\n')
+  expect(ok(['values', d.design, '--only', 'spacing'])).toStartWith('spacing\n')
+  expect(gui(['values', d.design, '--only', 'colors']).err).toContain('unknown part "colors"')
+})

@@ -7,7 +7,7 @@
 export const GX_COMMANDS = new Set([
   'map', 'screens', 'outline', 'find', 'show', 'inspect', 'refs', 'tokens', 'styles', 'components', 'hardcoded', 'context', 'spec',
   'set', 'text', 'replace', 'insert', 'delete', 'remove', 'duplicate', 'move', 'wrap', 'unwrap', 'tokenize', 'rename', 'token', 'componentize', 'apply',
-  'run', 'audit', 'similar',
+  'run', 'audit', 'similar', 'values',
   'diff', 'undo',
 ])
 
@@ -18,6 +18,7 @@ Look and edit in small steps (handles like 4.0.2 are layer paths; full guide: gu
          filters pick layers by what they are: gui set app.gui col --name 'Card*' radius=12   (--of --text --uses --fill --role)
   run    gui run <design> "<query>"   several steps in one go: $('col', { name: 'Card 2' }).duplicate()…   (script on stdin with -)
   similar gui similar <design> [handle] [--min-uses N] [--json]   repeated layouts → the component each would become
+  values  gui values <design> [--only colours,type,spacing] [--json]   every value by how it's used, contrast on what it sits on
   audit  gui audit <design> [--only values,drift,a11y,tokens,components] [--json]   every screen; --check [ids] fails while they remain
   check  gui lint <design>   gui diff <design> [<git ref>]   gui undo <design>
   format gui spec [tag|attribute]
