@@ -4,7 +4,8 @@
 // design (doc.ts) and prints the answers. `gui` runs them flat (`gui outline
 // app.gui`); main.ts builds the same runner as `gx`.
 import './dom'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
 import { CMD } from './name'
 import { baseLibrary, baseMarkup, checkBoard, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, save, undo, type Workspace } from './doc'
 import { runOps, type Op } from '@dotgui/kit/query'
@@ -95,7 +96,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['bind', 'looks', 'component', 'near', 'title', 'from', 'size', 'since', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
+const VALUE_FLAGS = new Set(['color', 'prefix', 'bind', 'looks', 'component', 'near', 'title', 'from', 'size', 'since', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -511,6 +512,37 @@ async function filtered(ws: Workspace, command: string, args: Args, filters: Fil
 }
 
 /**
+ * `gui icons <design> <svg|folder>… [--color $ink] [--size 24] [--prefix icon-]`:
+ * SVGs into assets/icons/ and one library component each (a masked frame,
+ * its colour a token and a prop). Re-running updates them in place.
+ */
+async function iconsCommand(ws: Workspace, args: Args): Promise<string[]> {
+  const files = args.positional.flatMap((given) => {
+    const abs = path.resolve(process.cwd(), given)
+    if (!existsSync(abs)) fail(`no such file or folder: ${given}`)
+    return statSync(abs).isDirectory()
+      ? readdirSync(abs).filter((name) => name.toLowerCase().endsWith('.svg')).sort().map((name) => path.join(abs, name))
+      : [abs]
+  })
+  if (!files.length) fail(`usage: ${CMD} icons <design> <file.svg or folder>… [--color $ink] [--size 24]`)
+  const prefix = flag(args, 'prefix') ?? 'icon-'
+  const icons = files.map((file) => {
+    const text = readFileSync(file, 'utf8')
+    if (!/<svg[\s>]/i.test(text)) fail(`${path.basename(file)} isn't an SVG`)
+    // Without a viewBox (or a size) an icon can't be scaled to the slot.
+    if (!/\bviewBox\s*=/.test(text) && !(/\bwidth\s*=/.test(text) && /\bheight\s*=/.test(text))) fail(`${path.basename(file)} has no viewBox or width/height; it can't be sized`)
+    const slug = path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    const src = `assets/icons/${slug}.svg`
+    ws.store.addAsset(src, new Uint8Array(readFileSync(file)))
+    return { id: `${prefix}${slug}`.replace(/^-+/, ''), src }
+  })
+  const { $, home } = queryFor(ws)
+  const size = numberFlag(args, 'size')
+  $.addIcons(icons, { color: flag(args, 'color'), size })
+  return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+}
+
+/**
  * `gui prop <component> add <name> --target <selector> [--type T] [--bind attr]`,
  * `gui prop <component> rename <old> <new>`, `gui prop <component> remove <name>`,
  * `gui variants <component> state=default,disabled size=m,l [--looks '<json>']`.
@@ -689,6 +721,7 @@ export async function run(argv: string[]): Promise<string[]> {
     return runScript(ws, input(a), { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
   }
   if (command === 'prop' || command === 'variants') return componentCommand(ws, command, args)
+  if (command === 'icons') return iconsCommand(ws, args)
   const inComponent = flag(args, 'component') !== undefined && FILTERED_COMMANDS.has(command)
   if (filters || inside || inComponent || command === 'props' || command === 'variant' || (screen === 'all' && FILTERED_COMMANDS.has(command) && command !== 'find')) {
     if (inside && !FILTERED_COMMANDS.has(command)) fail(`--within <handle> works with find, set, text, delete and duplicate`)

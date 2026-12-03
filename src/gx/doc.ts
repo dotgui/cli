@@ -56,6 +56,8 @@ export interface Store extends DesignSource {
   addScreen(name: string, markup: string): void
   removeScreen(name: string): void
   renameScreen(from: string, to: string): void
+  /** Puts a file in the package's assets (a package path like assets/icons/x.svg). */
+  addAsset(packagePath: string, bytes: Uint8Array): void
 }
 
 export interface LoadOptions {
@@ -173,6 +175,12 @@ function folderStore(dir: string, file: string | undefined, screen: string | und
       unlinkSync(abs)
       paths.delete(name)
     },
+    addAsset(packagePath, bytes) {
+      if (!/^assets\/[^\0]+$/.test(packagePath) || packagePath.includes('..')) fail(`assets live under assets/: ${packagePath}`)
+      const abs = path.join(dir, ...packagePath.split('/'))
+      mkdirSync(path.dirname(abs), { recursive: true })
+      writeFileSync(abs, bytes)
+    },
     renameScreen(from, to) {
       const abs = paths.get(from) ?? fail(`no screen ${from}`)
       if (paths.has(to)) fail(`there is already a screen ${to}`)
@@ -277,6 +285,11 @@ function packageStore(file: string, options: LoadOptions): Opened {
     board(changed = {}) {
       const next = { ...documents, ...changed }
       return { ...pkg, xml: next[primary], documents: next }
+    },
+    addAsset(packagePath, bytes) {
+      if (!/^assets\/[^\0]+$/.test(packagePath) || packagePath.includes('..')) fail(`assets live under assets/: ${packagePath}`)
+      pkg.assets[packagePath] = bytes
+      dirty = true
     },
     addScreen(name, markup) {
       if (documents[name] !== undefined) fail(`there is already a screen ${name} in ${label}`)

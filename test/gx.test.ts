@@ -658,3 +658,18 @@ test('gui render --layer draws one layer, small', () => {
   const png = readFileSync(out)
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([374, 88])
 })
+
+for (const form of ['folder', 'zip'] as const) {
+  test(`${form} form: gui icons — SVGs into assets and library icon components`, () => {
+    const d = fresh(form)
+    const dir = path.join(ROOT, `svg-${counter}`)
+    cpSync(FIXTURE, path.join(ROOT, `unused-${counter}`), { recursive: true })
+    require('node:fs').mkdirSync(dir)
+    writeFileSync(path.join(dir, 'search.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 3h18v18H3z"/></svg>')
+    writeFileSync(path.join(dir, 'bad.svg'), '<svg><path d="M0 0"/></svg>')
+    expect(gui(['icons', ...d.edit, path.join(dir, 'bad.svg')]).err).toContain("bad.svg has no viewBox or width/height; it can't be sized")
+    expect(ok(['icons', ...d.edit, path.join(dir, 'search.svg'), '--color', '$ink'])).toContain('added 1 icon component to the library (icon-search)')
+    expect(d.library()).toContain('mask-src="assets/icons/search.svg"')
+    expect(ok(['insert', ...d.edit, '2.0', '<instance component="icon-search" color="$primary" />'])).toContain('inserted → 2.0.2')
+  })
+}
