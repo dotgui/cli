@@ -96,10 +96,14 @@ Header: Subtitle removed
 Screen: Total added · 2.4
 token $primary #2563EB→#1D4ED8
 new screen: Profile (profile.guix)
+moved Sign up to 490, 0
 ```
 
 `gui diff <ref>` reads the design at that commit from git (git must be on the
 PATH; nothing else is called). The handle after `·` is where the layer is now.
+A screen whose root `x`/`y` changed (its place on the package's board,
+RFC-0058) reads as `moved … to x, y`, `placed … at x, y` (it had no position)
+or `unplaced …` (back to auto-arranged), not as attribute edits.
 
 **Undo** keeps a history only for the folder form (under `.gx/`, which a
 folder-form `.gui` ignores). A zipped `.gui` keeps none: it is one file you
@@ -139,6 +143,14 @@ gui set-preview app.gui shot.webp
 gui lint app.gui            # validate a screen against its library (--screen for another; no argument: the screen here)
 gui lint app.gui --fix      # apply deterministic autofix, write back
 ```
+
+A design with several screens also gets the board checks (RFC-0058), against
+every screen: `board-overlap` (error: two screens share area; reported on the
+later file), `board-half-position` (error: a root with only one of `x`/`y`),
+`board-position-on-library` (warning: `x`/`y` on the library's root). Overlap
+needs each screen's rendered height, so these draw every screen. In `--json`
+they carry `where` (the file) and `code`. Edits never write an overlap: moving a
+screen's root onto another screen is refused, like an edit that adds a lint error.
 
 ### View
 
@@ -197,7 +209,7 @@ After setup, ask any of those tools for a UI "in gui" and it builds it — picki
 - **Ephemeral shadow dir** — every asset/markup command unzips → changes → rezips → **deletes** the working dir before exiting. No leftover folders.
 - **Self-cleaning** — the shadow dir lives in one fixed cache (`~/.cache/dotgui/`); on startup `gui` sweeps any stray dir older than a few hours, so a crashed command can't litter your filesystem.
 - **Lint gates everything** — `write`, `pack` and every edit command lint before committing. Invalid markup never gets packaged; the command exits non-zero with structured errors.
-- **Preview stays in sync** — `gui write` regenerates `preview.webp` on every successful save.
+- **Preview stays in sync** — `gui write` and every edit of a zipped `.gui` redraw `preview.webp`: lossy WebP at quality 80, 2×, at most 1600 px wide (kit's `previewImage`), so a phone screen's preview is tens of KB, not hundreds.
 
 ---
 

@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { unpack, getLibrary } from '@dotgui/kit/package'
+import { boardPosition, unpack, getLibrary } from '@dotgui/kit/package'
 import { diffHunks, diffLines } from '@dotgui/kit/diff'
 import { CMD } from './name'
 import { declarationBlocks, fail, handleOf, layoutRoot, parse, serialize, short, type LoadOptions } from './doc'
@@ -201,8 +201,8 @@ function lcs<T>(a: T[], b: T[], same: (x: T, y: T) => boolean): Array<[number, n
  * anchor first, so an insertion doesn't shift every later sibling; between
  * anchors, layers match by id, name or component and are compared in turn.
  */
-function compareTree(a: Element, b: Element, rootA: Element, rootB: Element, out: Change[]): void {
-  const changed = attrChanges(a, b)
+function compareTree(a: Element, b: Element, rootA: Element, rootB: Element, out: Change[], skip?: Set<string>): void {
+  const changed = attrChanges(a, b, skip)
   if (changed.length) out.push({ subject: placed(b, rootB), what: changed.join(', '), handle: handleOf(b), kind: 'changed' })
   const childrenA = Array.from(a.children)
   const childrenB = Array.from(b.children)
@@ -326,12 +326,32 @@ function collapse(changes: Change[]): string[] {
   return lines
 }
 
-/** What changed in one document (a screen or the library). */
-export function compareDocuments(before: string, after: string): string[] {
+/**
+ * A screen's move on the board (RFC-0058): its root's x/y, said as a move
+ * rather than two attribute edits. Null when the position didn't change, or
+ * either side has half a position (that reads best as the edit it is).
+ */
+function boardMove(before: string, after: string, name: string): string | null {
+  const was = boardPosition(before)
+  const now = boardPosition(after)
+  if (was.kind === 'half' || now.kind === 'half') return null
+  if (now.kind === 'placed') {
+    if (was.kind === 'placed') return was.x === now.x && was.y === now.y ? null : `moved ${name} to ${now.x}, ${now.y}`
+    return `placed ${name} at ${now.x}, ${now.y}`
+  }
+  return was.kind === 'placed' ? `unplaced ${name} (auto-arranged)` : null
+}
+
+const BOARD_LINE = /^(moved|placed|unplaced) /
+
+/** What changed in one document (a screen or the library); `board` for a screen, whose root x/y is its place on the board. */
+export function compareDocuments(before: string, after: string, options: { board?: boolean } = {}): string[] {
   const a = parse(before)
   const b = parse(after)
   if (!a || !b) return [`${!a ? 'the old version' : 'it'} doesn't parse as dotgui markup; ${CMD} diff --raw shows the lines`]
   const lines: string[] = []
+  const move = options.board ? boardMove(before, after, b.documentElement.getAttribute('name') || 'screen') : null
+  if (move) lines.push(move)
   const rootChanges = attrChanges(a.documentElement, b.documentElement)
   if (rootChanges.length) lines.push(`<gui>: ${rootChanges.join(', ')}`)
   lines.push(...compareDeclarations(a, b))
@@ -353,7 +373,7 @@ export function compareDocuments(before: string, after: string): string[] {
   const rootA = layoutRoot(a)
   const rootB = layoutRoot(b)
   if (rootA && rootB) {
-    if (rootA.tagName === rootB.tagName) compareTree(rootA, rootB, rootA, rootB, changes)
+    if (rootA.tagName === rootB.tagName) compareTree(rootA, rootB, rootA, rootB, changes, move ? new Set(['x', 'y']) : undefined)
     else changes.push({ subject: 'screen', what: `root <${rootA.tagName}> replaced by <${rootB.tagName}>`, handle: handleOf(rootB), kind: 'changed' })
   } else if (rootA || rootB) {
     lines.push(rootB ? `layout added · ${handleOf(rootB)}` : 'layout removed')
@@ -378,13 +398,16 @@ export function describeSnapshots(then: Snapshot, now: Snapshot, options: { raw?
   const sections: Array<{ title: string; lines: string[] }> = []
   const newScreens: string[] = []
   const removed: string[] = []
+  const moves: string[] = []
   for (const name of names) {
     const before = then.screens[name]
     const after = now.screens[name]
     if (before === undefined) newScreens.push(`new screen: ${screenLabel(name, after)}`)
     else if (after === undefined) removed.push(`screen removed: ${screenLabel(name, before)}`)
     else if (before !== after) {
-      const lines = options.raw ? rawDiff(before, after, options.pretty) : compareDocuments(before, after)
+      const lines = options.raw ? rawDiff(before, after, options.pretty) : compareDocuments(before, after, { board: true })
+      // A screen that only moved is one line: "moved Sign up to 490, 0".
+      if (lines.length === 1 && BOARD_LINE.test(lines[0]) && !options.raw) { moves.push(lines[0]); continue }
       sections.push({ title: screenLabel(name, after), lines: lines.length ? lines : ['formatting only'] })
     }
   }
@@ -393,7 +416,7 @@ export function describeSnapshots(then: Snapshot, now: Snapshot, options: { raw?
     else if (now.library === undefined) removed.push('library removed')
     else sections.push({ title: 'library', lines: options.raw ? rawDiff(then.library, now.library, options.pretty) : compareDocuments(then.library, now.library) })
   }
-  const out = [...newScreens, ...removed]
+  const out = [...newScreens, ...removed, ...moves]
   const single = sections.length === 1 && !out.length && names.length === 1
   for (const section of sections) {
     if (single) out.push(...section.lines)
