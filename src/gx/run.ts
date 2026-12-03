@@ -6,7 +6,7 @@ import './dom'
 import { readFileSync } from 'node:fs'
 import { diffHunks, diffLines } from '@dotgui/kit/diff'
 import { CMD } from './name'
-import { baseLibrary, baseMarkup, compactMarkup, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, parse, save, undo, type Workspace } from './doc'
+import { baseLibrary, baseMarkup, checkBoard, compactMarkup, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, parse, save, undo, type Workspace } from './doc'
 import { runOp, type Op } from './edit'
 import { specCommand } from './spec'
 import { contextCommand } from './context'
@@ -54,7 +54,7 @@ edit      ${g} set${design} <target> key=value… (key= removes)   target: handl
           ${g} token <name> [value] [axis-value=…]      add a token to this screen, or change one (a library token changes in the library, for every screen)
           ${g} componentize <handle> --name "Card" [--also 3.1,3.2]  make it a component; the copies become instances (differences become props)
           ${g} apply '<json ops>'          several edits at once: [{"op":"set","target":"4.0.1","attrs":{"fill":"$primary"}}, …]
-check     ${g} lint${design}                     lint the screen against its library
+check     ${g} lint${design}                     lint the screen against its library, and the board (overlap, half x/y) with several screens
           ${g} diff${design}                     what changed since the first edit (a folder) or since git HEAD (a zipped .gui); --raw for lines
           ${g} diff${design} <git ref>           what changed since a commit: "Card: radius 8→12", "new screen: Settings" (--raw for lines)
           ${g} undo${design}                     put back the last edit (folders only; a zipped .gui's history is git)
@@ -194,6 +194,7 @@ async function applyOps(ws: Workspace, ops: Op[], force: boolean): Promise<strin
       fail(`${ops.length > 1 ? `op ${index + 1} (${raw.op}): ` : ''}${message}${ops.length > 1 ? '\nnothing was written' : ''}`)
     }
   })
+  if (!force) await checkBoard(ws)
   save(ws, { force })
   const note = await ws.store.flush()
   // Said outright, so the agent doesn't spend a turn on lint or diff.

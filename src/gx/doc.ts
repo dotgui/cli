@@ -8,8 +8,8 @@ import path from 'node:path'
 import { DOMParser, XMLSerializer } from './dom'
 import { lintMarkup, type LintIssue } from '@dotgui/kit/lint'
 import { elementAt, pathOf } from '@dotgui/kit/edit'
-import { getLibrary, type GuiPackage } from '@dotgui/kit/package'
-import { previewImage } from '@dotgui/kit/rasterize'
+import { boardPosition, getLibrary, type GuiPackage } from '@dotgui/kit/package'
+import { lintBoard, previewImage } from '@dotgui/kit/rasterize'
 import { readPackage, writePackage } from '../lib/package.js'
 
 export const BOOLEAN_ATTRS = ['clip', 'mask', 'mask-invert', 'wrap', 'abs', 'truncate', 'reverse-z', 'template']
@@ -91,6 +91,8 @@ export interface Store {
   base(ws: Workspace): string | null
   /** Finishes the writes (repack a zipped .gui, refresh its preview); a note to print, if any. */
   flush(): Promise<string | null>
+  /** The design as a package, for the board (RFC-0058); `changed` replaces screens' markup by name. */
+  board(changed?: Record<string, string>): GuiPackage
 }
 
 export interface LoadOptions {
@@ -220,6 +222,13 @@ function folderStore(dir: string, file: string | undefined, screen: string | und
     undo: undoFolder,
     base: baseFolder,
     flush: async () => null,
+    board(changed = {}) {
+      const documents: Record<string, string> = {}
+      for (const name of paths.keys()) documents[name] = changed[name] ?? readFileSync(paths.get(name)!, 'utf8')
+      const names = Object.keys(documents).sort()
+      const library = existsSync(libraryFile) ? readFileSync(libraryFile, 'utf8') : undefined
+      return { xml: documents[names[0]] ?? '', documents, primary: names[0], library, assets: folderAssets(dir) }
+    },
   }
 
   if (screen) {
@@ -241,6 +250,18 @@ function folderStore(dir: string, file: string | undefined, screen: string | und
   // A screen given by path (--file, $GX_FILE) may sit outside the folder's list.
   paths.set(path.basename(abs), abs)
   return { store, current: path.basename(abs), other: false }
+}
+
+/** A folder's assets/ by package path, so screens measure as they draw. */
+function folderAssets(dir: string): Record<string, Uint8Array> {
+  const assets: Record<string, Uint8Array> = {}
+  const root = path.join(dir, 'assets')
+  if (!existsSync(root) || !statSync(root).isDirectory()) return assets
+  for (const entry of readdirSync(root, { recursive: true }) as string[]) {
+    const abs = path.join(root, entry)
+    if (statSync(abs).isFile()) assets[`assets/${entry.split(path.sep).join('/')}`] = new Uint8Array(readFileSync(abs))
+  }
+  return assets
 }
 
 // ── Zipped .gui ──
@@ -300,6 +321,10 @@ function packageStore(file: string, options: LoadOptions): Opened {
       writePackage(file, pkg)
       dirty = false
       return note || null
+    },
+    board(changed = {}) {
+      const next = { ...documents, ...changed }
+      return { ...pkg, xml: next[primary], documents: next }
     },
   }
 
@@ -497,6 +522,25 @@ export function save(ws: Workspace, options: { force?: boolean } = {}): void {
     }
   }
   ws.store.write(ws, next, libraryChanged ? nextLibrary : undefined)
+}
+
+/**
+ * RFC-0058 §6: an edit may move a screen on the board, but never onto another.
+ * Runs only when the open screen's root x/y changed and the design has other
+ * screens; lays the board out before and after, and refuses overlaps the edit
+ * adds. Async (it draws every screen), so callers run it before `save`.
+ */
+export async function checkBoard(ws: Workspace): Promise<void> {
+  if (ws.store.screens().length < 2) return
+  const next = inStyleOf(ws.markup, ws.doc)
+  const was = boardPosition(ws.markup)
+  const now = boardPosition(next)
+  if (now.kind !== 'placed' || (was.kind === 'placed' && was.x === now.x && was.y === now.y)) return
+  const name = ws.store.screens().find((screen) => screen === ws.name || screen === path.basename(ws.name)) ?? ws.name
+  const overlaps = async (pkg: GuiPackage) => (await lintBoard(pkg)).filter((issue) => issue.code === 'board-overlap').map((issue) => issue.message)
+  const before = new Set(await overlaps(ws.store.board()))
+  const added = (await overlaps(ws.store.board({ [name]: next }))).filter((message) => !before.has(message))
+  if (added.length) fail(`not written: the screen would overlap another on the board (screens may touch, not overlap)\n${added.map((message) => `  ${message}`).join('\n')}`)
 }
 
 /** A folder's write: the previous version goes in .gx/history for undo, the first in .gx/base-* for diff. */

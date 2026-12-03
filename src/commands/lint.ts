@@ -6,6 +6,7 @@
  */
 import { lintMarkup, type LintIssue } from '@dotgui/kit/lint'
 import { autofixMarkup } from '@dotgui/kit/autofix'
+import { lintBoard } from '@dotgui/kit/rasterize'
 import { GxError, openStore } from '../gx/doc.js'
 import { success, fail, warn, c } from '../lib/ui.js'
 
@@ -71,13 +72,25 @@ export async function lintDesign(file: string | undefined, opts: LintOptions = {
   const result = lintMarkup(markup, { library: store.library(current) })
   if (!result.ran) { warn('linter not found — skipped'); return }
 
-  const label = store.screens().length > 1 ? `${current}: ` : ''
-  if (opts.json) { console.log(JSON.stringify(result.issues, null, 2)) }
-  else if (result.issues.length === 0) { success(`${label}lint clean`) }
+  // Several screens share a board (RFC-0058): overlap, half positions on the
+  // other screens, x/y on the library. The open screen's half position is
+  // already in its own lint.
+  const multi = store.screens().length > 1
+  const board: Array<LintIssue & { code: string }> = multi
+    ? (await lintBoard(store.board()))
+      .filter((issue) => !(issue.code === 'board-half-position' && issue.file === current))
+      .map((issue) => ({ level: issue.level, where: issue.file, message: `${issue.code}: ${issue.message}`, code: issue.code }))
+    : []
+  const issues = [...result.issues, ...board]
+  const errors = issues.filter((issue) => issue.level === 'error').length
+
+  const label = multi ? `${current}: ` : ''
+  if (opts.json) { console.log(JSON.stringify(issues, null, 2)) }
+  else if (issues.length === 0) { success(`${label}lint clean${multi ? ' · board clean' : ''}`) }
   else {
-    printIssues(result.issues, opts.limit)
-    console.log(c.dim(`  ${label}${result.errors.length} error(s), ${result.issues.length - result.errors.length} warning(s)`))
+    printIssues(issues, opts.limit)
+    console.log(c.dim(`  ${label}${errors} error(s), ${issues.length - errors} warning(s)`))
   }
 
-  if (!result.ok && opts.exitOnError !== false) process.exit(1)
+  if (errors && opts.exitOnError !== false) process.exit(1)
 }
