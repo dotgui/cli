@@ -634,3 +634,10 @@ for (const form of ['folder', 'zip'] as const) {
     expect(gui(['variant', ...d.edit, 'state=nope']).err).toContain('button has no state=nope; state: default | disabled')
   })
 }
+
+test('gui insert and replace check the components they place', () => {
+  const d = fresh('folder')
+  expect(gui(['insert', ...d.edit, '2', '<instance component="buton" label="Go" />']).err).toContain('no component buton on design.guix or in the library; did you mean button?')
+  expect(gui(['insert', ...d.edit, '2', '<instance component="button" lable="Go" />']).err).toContain('button has no prop "lable"; did you mean label?; it has: label')
+  expect(ok(['insert', ...d.edit, '2', '<instance component="button" label="Help" />'])).toContain('inserted → 2.4')
+})
