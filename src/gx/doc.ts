@@ -1,68 +1,31 @@
-// The design the edit commands work on: one screen (of a folder, or of a
-// zipped .gui), the read-only library, handles for nodes, compact markup for
-// showing them, and saving with a lint check (and, in a folder, an undo history).
-// Ported from Popover's gx (tools/gx/doc.ts).
+// The design the edit commands work on, as the CLI stores it: one screen of a
+// folder or of a zipped .gui, its library, an undo history for folders, and
+// the board check (RFC-0058). What every host shares (parsing, handles,
+// describing nodes, the lint check before a write) is @dotgui/kit/query.
+import './dom'
 import { CMD } from './name'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { DOMParser, XMLSerializer } from './dom'
-import { lintMarkup, type LintIssue } from '@dotgui/kit/lint'
-import { elementAt, pathOf } from '@dotgui/kit/edit'
 import { boardPosition, getLibrary, type GuiPackage } from '@dotgui/kit/package'
 import { lintBoard, previewImage } from '@dotgui/kit/rasterize'
+import {
+  fail, findScreen, inStyleOf, openWorkspace, pendingSave,
+  type DesignSource, type Workspace as SharedWorkspace,
+} from '@dotgui/kit/query'
 import { readPackage, writePackage } from '../lib/package.js'
 
-export const BOOLEAN_ATTRS = ['clip', 'mask', 'mask-invert', 'wrap', 'abs', 'truncate', 'reverse-z', 'template']
-const BARE_BOOL = new RegExp(`(\\s)(${BOOLEAN_ATTRS.join('|')})(?=\\s|/|>)`, 'g')
-export const LAYOUT_TAGS = new Set(['frame', 'col', 'row', 'grid', 'stack'])
-const DECLARATION_TAGS = new Set(['mode', 'modes', 'tokens', 'styles', 'fonts', 'components', 'library'])
-/** Attribute values longer than this are shortened when shown. */
-const LONG_VALUE = 120
-export const ELIDED = /‹\d+ chars›/
+export {
+  compactMarkup, declarationBlocks, describe, DesignError as GxError, fail, handleOf, isDeclaration, layoutRoot, lint,
+  newErrors, openScreen, otherScreens, parse, parseFragment, resolve, serialize, short,
+} from '@dotgui/kit/query'
 
-export class GxError extends Error {}
-
-export function fail(message: string): never {
-  throw new GxError(message)
-}
-
-export function parse(markup: string): Document | null {
-  const sanitized = markup.replace(BARE_BOOL, '$1$2="true"').replace(/&(?!amp;|lt;|gt;|quot;|apos;|#)/g, '&amp;')
-  const doc = new DOMParser().parseFromString(sanitized, 'application/xml')
-  if (doc.querySelector('parsererror') || doc.documentElement?.tagName !== 'gui') return null
-  return doc
-}
-
-/** Markup for a node; booleans go back to the bare form (`clip`) unless `bareBooleans` is false. */
-export function serialize(node: Node, bareBooleans = true): string {
-  let xml = new XMLSerializer().serializeToString(node)
-  if (bareBooleans) for (const name of BOOLEAN_ATTRS) xml = xml.replace(new RegExp(`\\s${name}="true"`, 'g'), ` ${name}`)
-  return xml
-}
-
-/** Layers parsed from a markup fragment, ready to go into `doc`. */
-export function parseFragment(doc: Document, markup: string): Element[] {
-  if (ELIDED.test(markup)) fail(`markup has a shortened value (‹N chars›) from \`${CMD} show\`; set attributes with \`${CMD} set\`, or read the node with \`${CMD} show --full\``)
-  const wrapper = parse(`<gui version="0.4.4">${markup}</gui>`)
-  if (!wrapper) fail('markup is not well-formed XML')
-  const elements = Array.from(wrapper.documentElement.children)
-  if (!elements.length) fail('no elements in the markup')
-  return elements.map((el) => doc.importNode(el, true) as Element)
-}
-
-export interface Workspace {
+export interface Workspace extends SharedWorkspace {
   /** Where the screen lives: a folder of .guix files, or a zipped .gui held in memory. */
   store: Store
   /** The folder (folder form), or the folder the zipped .gui sits in. */
   dir: string
   /** The screen's file (folder form), or the zipped .gui. */
   file: string
-  name: string
-  markup: string
-  doc: Document
-  library: { markup: string; doc: Document } | null
-  /** A token op changed the library; save writes it with the screen. */
-  libraryChanged?: boolean
   /** Another screen of the design, opened with --screen. */
   otherScreen: boolean
 }
@@ -73,16 +36,12 @@ export interface Workspace {
  * with gx's undo history under .gx/. A zipped .gui is read into memory once;
  * edits change it there and `flush` repacks it.
  */
-export interface Store {
+export interface Store extends DesignSource {
   kind: 'folder' | 'package'
-  /** Every screen but the library, by the name --screen and `screens` use. */
-  screens(): string[]
-  markupOf(name: string): string
   /** The library's markup (library.guix, or a zipped .gui's library), if any. */
   library(name: string): string | undefined
   /** Puts markup in place as it is: no lint check, no history (`lint --fix`). */
   replace(name: string, markup: string): void
-  /** The screen by name; `other` when it isn't the one opened by default. */
   open(name: string, other: boolean): Workspace
   /** Writes a lint-checked edit (the screen, and the library when it changed). */
   write(ws: Workspace, next: string, nextLibrary: string | undefined): void
@@ -112,41 +71,8 @@ function stateName(ws: Workspace): string {
 const SCREENS_DIR = 'screens'
 const LIBRARY_FILE = 'library.guix'
 
-function screenName(markup: string): string {
-  return markup.match(/<gui\b[^>]*\bname="([^"]*)"/)?.[1] ?? ''
-}
-
-/** The design's screens other than this one. */
-export function otherScreens(ws: Workspace): string[] {
-  return ws.store.screens().filter((name) => name !== ws.name && name !== path.basename(ws.name))
-}
-
-/** Another screen of the design, opened to look at or edit. */
-export function openScreen(ws: Workspace, name: string): Workspace {
-  return ws.store.open(name, true)
-}
-
-/** A screen by file name, or by part of its file or screen name ("cart"). */
-function findScreen(store: Store, current: string | null, query: string): string {
-  const files = store.screens().filter((name) => name !== current)
-  const wanted = query.toLowerCase().replace(/^screens\//, '')
-  const exact = files.find((file) => file.toLowerCase() === wanted || file.toLowerCase() === `${wanted}.guix`)
-  if (exact) return exact
-  const matches = files.filter((file) => file.toLowerCase().includes(wanted) || screenName(store.markupOf(file)).toLowerCase().includes(wanted))
-  if (matches.length === 1) return matches[0]
-  if (!files.length) fail('no other screens in this design')
-  fail(matches.length ? `"${query}" matches ${matches.join(', ')}; pick one` : `no other screen matches "${query}"; ${CMD} screens lists them`)
-}
-
 function workspace(store: Store, dir: string, file: string, name: string, markup: string, library: string | undefined, otherScreen: boolean): Workspace {
-  const doc = parse(markup)
-  if (!doc) fail(`${name} doesn't parse as dotgui markup; fix it with ${CMD} lint`)
-  let parsedLibrary: Workspace['library'] = null
-  if (library !== undefined) {
-    const libraryDoc = parse(library)
-    if (libraryDoc) parsedLibrary = { markup: library, doc: libraryDoc }
-  }
-  return { store, dir, file, name, markup, doc, library: parsedLibrary, otherScreen }
+  return { ...openWorkspace(store, name, markup, library, otherScreen), store, dir, file, otherScreen }
 }
 
 /** Whether a path names a design: a .gui or .guix, or a folder holding .guix files. */
@@ -331,146 +257,7 @@ function packageStore(file: string, options: LoadOptions): Opened {
   return { store, current: options.screen ? findScreen(store, primary, options.screen) : primary, other: Boolean(options.screen) }
 }
 
-// ── Handles ──
-// A node's handle is its layer path from <gui>, dot-separated ("4.0.2"), the
-// same path the editor's layers use. Library nodes read as "lib:4.0.2".
-
-export function handleOf(el: Element, library = false): string {
-  return `${library ? 'lib:' : ''}${pathOf(el).join('.')}`
-}
-
-export function resolve(ws: Workspace, handle: string): Element {
-  if (handle.startsWith('#')) {
-    const el = ws.doc.querySelector(`[id="${handle.slice(1)}"]`)
-    if (!el) fail(`no node with id ${handle.slice(1)}`)
-    return el
-  }
-  if (handle.startsWith('lib:')) fail(`${handle} is in library.guix, which is read-only`)
-  if (!/^\d+(\.\d+)*$/.test(handle)) fail(`not a handle: ${handle} (handles look like 4.0.2; find them with ${CMD} outline or ${CMD} find)`)
-  const el = elementAt(ws.doc, handle.split('.').map(Number))
-  if (!el) fail(`no node at ${handle}; handles shift after inserts, moves and deletes, so look again with ${CMD} outline`)
-  return el
-}
-
-/** The screen's one root node: a layout, or e.g. an instance of a whole-screen component. */
-export function layoutRoot(doc: Document): Element | null {
-  return Array.from(doc.documentElement.children).find((child) => !DECLARATION_TAGS.has(child.tagName)) ?? null
-}
-
-/** The blocks that declare things, at the top level or inside a <library> wrapper. */
-export function declarationBlocks(doc: Document, tag: string): Element[] {
-  return Array.from(doc.documentElement.querySelectorAll(`:scope > ${tag}, :scope > library > ${tag}`))
-}
-
-export function isDeclaration(el: Element): boolean {
-  for (let node: Element | null = el; node && node.parentElement; node = node.parentElement) {
-    if (DECLARATION_TAGS.has(node.tagName) && node.parentElement.tagName === 'gui') return true
-  }
-  return false
-}
-
-// ── Describing nodes ──
-
-export function short(text: string, max: number): string {
-  const clean = text.replace(/\s+/g, ' ').trim()
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean
-}
-
-/** An instance's attributes that aren't its props, left out of its one-line description. */
-const INSTANCE_NOISE = new Set([
-  'component', 'name', 'id', 'w', 'h', 'x', 'y', 'source', 'source-id', 'radius', 'fill', 'border',
-  'opacity', 'p', 'pt', 'pr', 'pb', 'pl', 'gap', 'align', 'role', 'slot', 'abs', 'clip',
-])
-
-/** One line for a node: `row "Header" 390×56 role=toolbar`. */
-export function describe(el: Element): string {
-  const parts: string[] = [el.tagName]
-  const component = el.getAttribute('component')
-  if (component) parts.push(component)
-  const label = el.getAttribute('name') ?? (el.tagName === 'text' ? el.getAttribute('value') : null)
-  if (label) parts.push(`"${short(label, 40)}"`)
-  const value = el.getAttribute('value')
-  if (el.tagName === 'text' && el.getAttribute('name') && value && value !== el.getAttribute('name')) parts.push(`= "${short(value, 40)}"`)
-  if (el.tagName === 'instance') {
-    const props = Array.from(el.attributes)
-      .filter((attr) => !INSTANCE_NOISE.has(attr.name))
-      .slice(0, 3)
-      .map((attr) => `${attr.name}="${short(attr.value, 24)}"`)
-    parts.push(...props)
-  }
-  const w = el.getAttribute('w')
-  const h = el.getAttribute('h')
-  if (w || h) parts.push(`${w ?? '·'}×${h ?? '·'}`)
-  for (const attr of ['role', 'slot', 'id']) {
-    const value = el.getAttribute(attr)
-    if (value) parts.push(`${attr}=${value}`)
-  }
-  return parts.join(' ')
-}
-
-function attrText(el: Element, full: boolean): string {
-  return Array.from(el.attributes).map((attr) => {
-    let value = attr.value
-    if (!full && value.length > LONG_VALUE) value = `‹${value.length} chars›`
-    if (attr.value === 'true' && BOOLEAN_ATTRS.includes(attr.name)) return ` ${attr.name}`
-    return ` ${attr.name}="${value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`
-  }).join('')
-}
-
-/**
- * The node as indented markup, one element per line. Below `depth` levels the
- * children collapse to a comment naming how to see them; long values shorten.
- */
-export function compactMarkup(el: Element, options: { depth?: number; full?: boolean; library?: boolean } = {}): string {
-  const depth = options.depth ?? Infinity
-  const lines: string[] = []
-  const walk = (node: Element, level: number) => {
-    const indent = '  '.repeat(level)
-    const open = `<${node.tagName}${attrText(node, Boolean(options.full))}`
-    const children = Array.from(node.children)
-    const text = children.length ? '' : (node.textContent ?? '').trim()
-    if (!children.length && !text) {
-      lines.push(`${indent}${open} />`)
-    } else if (text) {
-      lines.push(`${indent}${open}>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</${node.tagName}>`)
-    } else if (level >= depth) {
-      lines.push(`${indent}${open}><!-- ${children.length} inside: ${CMD} show ${handleOf(node, options.library)} --></${node.tagName}>`)
-    } else {
-      lines.push(`${indent}${open}>`)
-      for (const child of children) walk(child, level + 1)
-      lines.push(`${indent}</${node.tagName}>`)
-    }
-  }
-  walk(el, 0)
-  return lines.join('\n')
-}
-
 // ── Saving ──
-
-function issueKey(issue: LintIssue): string {
-  return `${issue.level}|${issue.message}`
-}
-
-export function lint(ws: Workspace, markup: string) {
-  return lintMarkup(markup, { library: ws.library?.markup })
-}
-
-/** Lint errors in `next` that the file didn't already have (against `nextLibrary` when the library changed too). */
-export function newErrors(ws: Workspace, next: string, nextLibrary?: string): LintIssue[] {
-  return addedIssues(lint(ws, ws.markup).errors, lintMarkup(next, { library: nextLibrary ?? ws.library?.markup }).errors)
-}
-
-function addedIssues(was: LintIssue[], now: LintIssue[]): LintIssue[] {
-  const before = new Map<string, number>()
-  for (const issue of was) before.set(issueKey(issue), (before.get(issueKey(issue)) ?? 0) + 1)
-  const added: LintIssue[] = []
-  for (const issue of now) {
-    const left = before.get(issueKey(issue)) ?? 0
-    if (left > 0) before.set(issueKey(issue), left - 1)
-    else added.push(issue)
-  }
-  return added
-}
 
 function stateDir(ws: Workspace): string {
   const dir = path.join(ws.dir, '.gx', 'history')
@@ -486,42 +273,12 @@ function writeAtomic(file: string, text: string): void {
 
 /**
  * Writes the edited design unless it adds lint errors (then nothing changes
- * and the errors are the answer). Keeps the previous version for `gx undo`,
- * and the version before the first edit for `gx diff`.
+ * and the errors are the answer). A folder keeps the previous version for
+ * undo, and the version before the first edit for diff.
  */
-/**
- * The document serialized in the style of the markup it was read from (`<x />`,
- * bare or ="true" booleans, a final newline), so only real changes show up as
- * changes. gx kept the screen's style; the library keeps its own too.
- */
-function inStyleOf(markup: string, doc: Document): string {
-  BARE_BOOL.lastIndex = 0
-  let next = serialize(doc, BARE_BOOL.test(markup))
-  if (markup.includes(' />') && !markup.includes('"/>')) next = next.replace(/(\S)\/>/g, '$1 />')
-  if (markup.endsWith('\n') && !next.endsWith('\n')) next += '\n'
-  return next
-}
-
 export function save(ws: Workspace, options: { force?: boolean } = {}): void {
-  // Keep the file's own style (`<x />`, bare or ="true" booleans, a final
-  // newline), so only real changes show up as changes.
-  const next = inStyleOf(ws.markup, ws.doc)
-  const library = ws.library && ws.libraryChanged ? ws.library : null
-  const nextLibrary = library ? inStyleOf(library.markup, library.doc) : undefined
-  const libraryChanged = library !== null && nextLibrary !== library.markup
-  if (next === ws.markup && !libraryChanged) return
-  if (!options.force) {
-    // The library is checked on its own, and the screen against it.
-    const errors = [
-      ...(libraryChanged ? addedIssues(lintMarkup(library.markup).errors, lintMarkup(nextLibrary!).errors) : []),
-      ...newErrors(ws, next, libraryChanged ? nextLibrary : undefined),
-    ]
-    if (errors.length) {
-      const list = errors.slice(0, 6).map((issue) => `  ${issue.where ? `${issue.where}: ` : ''}${issue.message}`).join('\n')
-      fail(`not written: the edit adds ${errors.length} lint error${errors.length === 1 ? '' : 's'}\n${list}${errors.length > 6 ? `\n  +${errors.length - 6} more` : ''}`)
-    }
-  }
-  ws.store.write(ws, next, libraryChanged ? nextLibrary : undefined)
+  const pending = pendingSave(ws, options)
+  if (pending) ws.store.write(ws, pending.next, pending.nextLibrary)
 }
 
 /**
@@ -531,15 +288,22 @@ export function save(ws: Workspace, options: { force?: boolean } = {}): void {
  * adds. Async (it draws every screen), so callers run it before `save`.
  */
 export async function checkBoard(ws: Workspace): Promise<void> {
-  if (ws.store.screens().length < 2) return
-  const next = inStyleOf(ws.markup, ws.doc)
-  const was = boardPosition(ws.markup)
-  const now = boardPosition(next)
-  if (now.kind !== 'placed' || (was.kind === 'placed' && was.x === now.x && was.y === now.y)) return
   const name = ws.store.screens().find((screen) => screen === ws.name || screen === path.basename(ws.name)) ?? ws.name
+  await checkBoardChanges(ws.store, { [name]: inStyleOf(ws.markup, ws.doc) })
+}
+
+/** The same check for several screens' new markup at once (`gui q`), by screen name. */
+export async function checkBoardChanges(store: Store, changed: Record<string, string>): Promise<void> {
+  if (store.screens().length < 2) return
+  const moved = Object.entries(changed).some(([name, next]) => {
+    const was = boardPosition(store.markupOf(name))
+    const now = boardPosition(next)
+    return now.kind === 'placed' && !(was.kind === 'placed' && was.x === now.x && was.y === now.y)
+  })
+  if (!moved) return
   const overlaps = async (pkg: GuiPackage) => (await lintBoard(pkg)).filter((issue) => issue.code === 'board-overlap').map((issue) => issue.message)
-  const before = new Set(await overlaps(ws.store.board()))
-  const added = (await overlaps(ws.store.board({ [name]: next }))).filter((message) => !before.has(message))
+  const before = new Set(await overlaps(store.board()))
+  const added = (await overlaps(store.board(changed))).filter((message) => !before.has(message))
   if (added.length) fail(`not written: the screen would overlap another on the board (screens may touch, not overlap)\n${added.map((message) => `  ${message}`).join('\n')}`)
 }
 

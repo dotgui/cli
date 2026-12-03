@@ -352,3 +352,88 @@ describe('gui diff against git', () => {
     expect(gui(['diff', design, 'nope']).err).toContain('no commit nope')
   })
 })
+
+for (const form of ['folder', 'zip'] as const) {
+  describe(`${form} form: gui q and filters`, () => {
+    test('q reads: a selection shows its handles; text comes back as it is', () => {
+      const d = fresh(form)
+      expect(ok(['q', d.design, "$('text', { text: '$*' })"])).toBe('2 layers: 2.1.1, 2.2.1\n')
+      expect(ok(['q', d.design, "$('instance').attr('label')"])).toBe('Checkout\n')
+    })
+
+    test('q runs several steps and saves once', () => {
+      const d = fresh(form)
+      const script = [
+        "const card = $('col', { name: 'Card 2' }).duplicate().set({ name: 'Card 3' })",
+        "card.find('text').eq(0).text('Hat')",
+        "card.find('text').eq(1).text('$30')",
+      ].join('\n')
+      expect(ok(['q', ...d.edit, '-'], { stdin: script })).toBe(
+        'duplicated 2.2 → 2.3\nset name=Card 3 on 2.3\ntext "Hat" on 2.3.0\ntext "$30" on 2.3.1\nsaved; lint-checked, no new errors\n',
+      )
+      expect(d.screen()).toContain('<col name="Card 3"')
+      expect(d.screen()).toContain('value="Hat"')
+    })
+
+    test('q changes every screen and the library in one save', () => {
+      const d = fresh(form)
+      ok(['q', ...d.edit, "$('text', { uses: 'Title', screen: 'all' }).set({ fill: '$primary' }); $.token('primary', '#1D4ED8')"])
+      expect(d.screen()).toContain('value="Your cart" text-style="Title" fill="$primary"')
+      expect(d.screen('settings.guix')).toContain('value="Settings" text-style="Title" fill="$primary"')
+      expect(d.library()).toContain('<color name="primary" value="#1D4ED8" />')
+    })
+
+    test('q refuses a lint error, writes nothing, and says why', () => {
+      const d = fresh(form)
+      const result = gui(['q', ...d.edit, "$('text', { name: 'Title' }).set({ fill: '$nope' }); $('col', { name: 'Card' }).set({ radius: 4 })"])
+      expect(result.code).toBe(1)
+      expect(result.err).toContain('not saved: the changes add 1 lint error')
+      expect(d.screen()).toContain('<col name="Card" w="fill" radius="8"')
+    })
+
+    test('q --dry-run says what would change and writes nothing', () => {
+      const d = fresh(form)
+      const out = ok(['q', ...d.edit, "$('col', { name: 'Card' }).set({ radius: 12 })", '--dry-run'])
+      expect(out).toContain('would change:\n  Card: radius 8→12 · 2.1')
+      expect(out).toContain('dry run: nothing written')
+      expect(d.screen()).toContain('<col name="Card" w="fill" radius="8"')
+    })
+
+    test('q errors: typos, script errors, and nothing but $ in scope', () => {
+      const d = fresh(form)
+      expect(gui(['q', d.design, "$('text', { nmae: 'x' })"]).err).toContain('unknown filter "nmae"')
+      expect(gui(['q', d.design, "$('text'"]).err).toContain('in the query:')
+      expect(gui(['q', d.design, "require('fs')"]).err).toContain('require is not defined')
+    })
+
+    test('filters on the simple commands', () => {
+      const d = fresh(form)
+      expect(ok(['find', d.design, 'instance', '--of', 'button'])).toBe('2.3 instance button label="Checkout"\n')
+      expect(ok(['set', ...d.edit, '--name', 'Card*', 'radius=12'])).toBe('set radius=12 on 2.1, 2.2\nsaved; lint-checked, no new errors\n')
+      expect(ok(['text', ...d.edit, '--name', 'Title', 'Bag'])).toContain('text "Bag" on 2.0.0')
+      expect(ok(['remove', ...d.edit, '--name', 'Subtitle'])).toContain('removed 2.0.1')
+      expect(ok(['set', ...d.edit, '--uses', 'Title', '--screen', 'all', 'fill=$primary'])).toContain('on 2.0.0, settings.guix 0.0')
+      expect(d.screen()).toContain('<col name="Card 2" w="fill" radius="12"')
+      expect(d.screen()).not.toContain('Subtitle')
+      expect(d.screen('settings.guix')).toContain('fill="$primary"')
+    })
+
+    test('a filter that matches nothing warns and writes nothing', () => {
+      const d = fresh(form)
+      expect(ok(['remove', ...d.edit, '--name', 'Nope'])).toBe("warning: $({ name: 'Nope' }) matched nothing\n")
+    })
+
+    test('--dry-run on a plain edit', () => {
+      const d = fresh(form)
+      expect(ok(['set', ...d.edit, '2.1', 'radius=12', '--dry-run'])).toContain('would change:\n  Card: radius 8→12 · 2.1')
+      expect(d.screen()).toContain('<col name="Card" w="fill" radius="8"')
+    })
+  })
+}
+
+test('gui q: a $.save() in the script is harmless; the CLI still saves at the end', () => {
+  const d = fresh('folder')
+  ok(['q', ...d.edit, "$('col', { name: 'Card' }).set({ radius: 12 }); $.screen('settings')('instance').set({ label: 'Done' }); $.save()"])
+  expect(d.screen()).toContain('<col name="Card" w="fill" radius="12"')
+  expect(d.screen('settings.guix')).toContain('label="Done"')
+})
