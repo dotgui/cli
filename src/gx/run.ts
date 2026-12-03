@@ -32,7 +32,7 @@ import {
   tokensCommand,
 } from '@dotgui/kit/query'
 import { addedIssues, describe as describeLayer, lint, pendingSave, type Filters, type Pattern } from '@dotgui/kit/query'
-import { audit, auditCheck, auditText, AUDIT_CATEGORIES, similar, similarText, values, valuesText, type AuditCategory, type ValuesPart } from '@dotgui/kit/analyze'
+import { audit, auditCheck, auditText, AUDIT_CATEGORIES, similar, similarText, values, valuesText, designMap, flows, flowsText, landmarks, landmarksText, type AuditCategory, type ValuesPart } from '@dotgui/kit/analyze'
 import { specCommand } from './spec'
 import { gitDiffCommand } from './changes'
 import { commit, runScript, queryFor } from './script'
@@ -406,6 +406,8 @@ export async function run(argv: string[]): Promise<string[]> {
   const ws = loadDesign(target, options)
   const [a] = args.positional
   if (command === 'audit') return auditCommand(ws, args, limit)
+  if (command === 'landmarks') return args.flags.has('json') ? [JSON.stringify(landmarks(ws))] : landmarksText(landmarks(ws))
+  if (command === 'flows') return args.flags.has('json') ? [JSON.stringify(flows(ws))] : flowsText(flows(ws))
   if (command === 'values') {
     const only = flag(args, 'only')?.split(',').map((item) => item.trim()) as ValuesPart[] | undefined
     for (const part of only ?? []) if (!['colours', 'type', 'spacing'].includes(part)) fail(`unknown part "${part}"; parts: colours, type, spacing`)
@@ -433,6 +435,8 @@ export async function run(argv: string[]): Promise<string[]> {
     case 'screens':
       return screensCommand(ws)
     case 'map':
+      // --design: the whole design in about 60 lines.
+      if (args.flags.has('design')) return designMap(ws)
       return everyScreen ? blocks(ws, (each) => mapCommand(each)) : mapCommand(ws)
     case 'outline':
       if (everyScreen) return blocks(ws, (each) => outlineCommand(each, undefined, { depth: numberFlag(args, 'depth') ?? 2, all: args.flags.has('all'), limit: limit ?? 30 }))

@@ -516,3 +516,14 @@ test('gui values: colours, type and spacing by how they are used', () => {
   expect(ok(['values', d.design, '--only', 'spacing'])).toStartWith('spacing\n')
   expect(gui(['values', d.design, '--only', 'colors']).err).toContain('unknown part "colors"')
 })
+
+test('gui landmarks, flows and map --design', () => {
+  const d = fresh('folder')
+  expect(ok(['landmarks', d.design])).toBe('design.guix    header 2.0 "Your cart 2 items"\nsettings.guix  none found\ncovered 2 of 2 screens · ? = found by position, a guess\n')
+  expect(ok(['flows', d.design])).toEndWith('covered 2 of 2 screens\n')
+  const map = ok(['map', d.design, '--design'])
+  expect(map).toStartWith('design    2 screens · 1 components · 4 tokens · 2 styles · library\nscreens\n')
+  expect(map).toContain('components\n  button ×2 on 2 · in library')
+  expect(map).toContain('repeats   (gui similar)')
+  expect(map).toEndWith('covered 2 of 2 screens\n')
+})
