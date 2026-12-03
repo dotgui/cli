@@ -36,6 +36,7 @@ import { audit, auditCheck, auditText, AUDIT_CATEGORIES, similar, similarText, v
 import { specCommand } from './spec'
 import { gitDiffCommand } from './changes'
 import { commit, runScript, queryFor } from './script'
+import type { Query } from '@dotgui/kit/query'
 
 export function help(): string {
   const g = CMD
@@ -87,7 +88,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
+const VALUE_FLAGS = new Set(['component', 'near', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -197,6 +198,20 @@ async function applyOps(ws: Workspace, ops: Op[], force: boolean, dryRun = false
   const note = await ws.store.flush()
   // Said outright, so the agent doesn't spend a turn on lint or diff.
   return [...lines, `${force ? 'saved (not lint-checked: --force)' : 'saved; lint-checked, no new errors'}${note ? ` · ${note}` : ''}`]
+}
+
+/**
+ * What a design-system edit acts on: a group from `gui similar` (repeat:<id>,
+ * every copy on every screen), or a selector, handle and filters as the
+ * simple commands take them.
+ */
+function selectionFor(ws: Workspace, $: Query, target: string | undefined, filters: Filters) {
+  if (target?.startsWith('repeat:')) {
+    const group = similar(ws).groups.find((item) => item.id === target) ?? fail(`no ${target}; ${CMD} similar lists the groups`)
+    const [first, ...rest] = group.uses.map((use) => $.screen(use.screen)(use.handle))
+    return rest.reduce((all, one) => all.add(one), first)
+  }
+  return $(target, filters)
 }
 
 /**
@@ -376,7 +391,12 @@ export async function run(argv: string[]): Promise<string[]> {
   if (within !== undefined && flag(args, 'screen') !== undefined && within !== flag(args, 'screen')) fail('give --within or --screen, not both (they mean the same)')
   const inside = within !== undefined && /^\d+(\.\d+)*$/.test(within) ? within : undefined
   const screen = inside ? undefined : within ?? flag(args, 'screen')
-  let filters = FILTERED_COMMANDS.has(command) ? filtersOf(command, args) : null
+  let filters = FILTERED_COMMANDS.has(command) || command === 'swap' || command === 'componentize' ? filtersOf(command, args) : null
+  // componentize's --name names the component, not the layers.
+  if (command === 'componentize' && filters) {
+    delete filters.name
+    if (!Object.keys(filters).length) filters = null
+  }
   // find --count / --json answer through query: -t keeps its "contains" meaning there.
   if (command === 'find' && (args.flags.has('count') || args.flags.has('json'))) {
     if (flag(args, 'value') !== undefined) fail('--count and --json work with a selector and filters, not -v; try --fill, --stroke or a selector like [radius="8"]')
@@ -384,7 +404,7 @@ export async function run(argv: string[]): Promise<string[]> {
     filters = { ...filters, ...(text !== undefined && !filters?.text ? { text: `*${text}*` } : {}) }
   }
   // Every screen: find, or an edit that selects through query.
-  if (screen === 'all' && !EVERY_SCREEN_COMMANDS.has(command) && !FILTERED_COMMANDS.has(command)) {
+  if (screen === 'all' && !EVERY_SCREEN_COMMANDS.has(command) && !FILTERED_COMMANDS.has(command) && command !== 'swap' && command !== 'componentize') {
     fail(`--screen all works with find, map, outline, tokens, styles, components, refs, hardcoded, set, text, delete, duplicate, and inside ${CMD} run ({ screen: 'all' }); pick one screen for ${command}`)
   }
   const everyScreen = screen === 'all'
@@ -406,6 +426,32 @@ export async function run(argv: string[]): Promise<string[]> {
   const ws = loadDesign(target, options)
   const [a] = args.positional
   if (command === 'audit') return auditCommand(ws, args, limit)
+  // Filters plus where to look (--within all, or inside a handle).
+  const where = (given: Filters | null): Filters => ({ ...given, ...(screen === 'all' ? { screen: 'all' } : {}), ...(inside ? { within: inside } : {}) })
+  // Design-system edits through query: promote, swap, componentize a similar group, tokenize --auto.
+  if (command === 'promote') {
+    const { $, home } = queryFor(ws)
+    $.promote(need(a, 'promote <design> <component|$token|style>'))
+    return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  }
+  if (command === 'swap') {
+    const component = flag(args, 'component') ?? fail(`usage: ${CMD} swap <design> <target> --component <id>   (target: a handle, a selector with filters, or repeat:<id> from ${CMD} similar)`)
+    const { $, home } = queryFor(ws)
+    selectionFor(ws, $, a, where(filters)).swap(component)
+    return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  }
+  if (command === 'componentize' && (a?.startsWith('repeat:') || filters || screen === 'all' || inside)) {
+    const { $, home } = queryFor(ws)
+    const name = flag(args, 'name') ?? fail('componentize needs --name "Card"')
+    selectionFor(ws, $, a, where(filters)).componentize(name)
+    return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  }
+  if (command === 'tokenize' && args.flags.has('auto')) {
+    const { $, home } = queryFor(ws)
+    const near = numberFlag(args, 'near')
+    $.autoTokenize({ near })
+    return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  }
   if (command === 'landmarks') return args.flags.has('json') ? [JSON.stringify(landmarks(ws))] : landmarksText(landmarks(ws))
   if (command === 'flows') return args.flags.has('json') ? [JSON.stringify(flows(ws))] : flowsText(flows(ws))
   if (command === 'values') {

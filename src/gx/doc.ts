@@ -225,7 +225,7 @@ function packageStore(file: string, options: LoadOptions): Opened {
       if (nextLibrary !== undefined) {
         if (pkg.libraryFiles) fail(`${label} splits its library across library/; change library tokens there, not with ${CMD} token`)
         pkg.library = nextLibrary
-        ws.library!.markup = nextLibrary
+        if (ws.library) ws.library.markup = nextLibrary
       }
       ws.markup = next
       dirty = true
@@ -315,14 +315,15 @@ function writeFolder(ws: Workspace, next: string, nextLibrary: string | undefine
   const steps = readdirSync(history).filter((entry) => entry.endsWith('.guix')).sort()
   const nextStep = String((Number(steps.at(-1)?.split('-')[0] ?? 0) || 0) + 1).padStart(4, '0')
   writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}`), ws.markup)
-  if (nextLibrary !== undefined && ws.library) {
-    // The library before its first edit, for diff (one for every screen).
+  if (nextLibrary !== undefined) {
+    // The library before its first edit, for diff (one for every screen); empty when an edit made it.
+    const before = ws.library?.markup ?? ''
     const libraryBase = path.join(ws.dir, '.gx', LIBRARY_BASE)
-    if (!existsSync(libraryBase)) writeFileSync(libraryBase, ws.library.markup)
+    if (!existsSync(libraryBase)) writeFileSync(libraryBase, before)
     // Undone with the screen's step (see undo).
-    writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}${LIBRARY_STEP}`), ws.library.markup)
+    writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}${LIBRARY_STEP}`), before)
     writeAtomic(path.join(ws.dir, LIBRARY_FILE), nextLibrary)
-    ws.library.markup = nextLibrary
+    if (ws.library) ws.library.markup = nextLibrary
   }
   writeAtomic(ws.file, next)
   ws.markup = next
@@ -344,7 +345,10 @@ function undoFolder(ws: Workspace): boolean {
   unlinkSync(path.join(history, step))
   const libraryStep = path.join(history, `${step}${LIBRARY_STEP}`)
   if (existsSync(libraryStep)) {
-    writeAtomic(path.join(ws.dir, LIBRARY_FILE), readFileSync(libraryStep, 'utf8'))
+    const previous = readFileSync(libraryStep, 'utf8')
+    // An edit made the library: undoing it removes it.
+    if (previous === '') unlinkSync(path.join(ws.dir, LIBRARY_FILE))
+    else writeAtomic(path.join(ws.dir, LIBRARY_FILE), previous)
     unlinkSync(libraryStep)
   }
   return true

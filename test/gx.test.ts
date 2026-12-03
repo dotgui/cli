@@ -527,3 +527,35 @@ test('gui landmarks, flows and map --design', () => {
   expect(map).toContain('repeats   (gui similar)')
   expect(map).toEndWith('covered 2 of 2 screens\n')
 })
+
+for (const form of ['folder', 'zip'] as const) {
+  describe(`${form} form: design-system edits`, () => {
+    test('componentize repeat:<id> from gui similar, with readable props', () => {
+      const d = fresh(form)
+      const id = ok(['similar', d.design]).match(/^(repeat:[0-9a-f]{4})/)![1]
+      expect(ok(['componentize', ...d.edit, id, '--name', 'Card'])).toContain('made component card "Card" (2 props)')
+      expect(d.screen()).toContain('<instance component="card" w="fill" title="Socks" price="$12" />')
+    })
+
+    test('promote a token to the library, with every screen that declares it', () => {
+      const d = fresh(form)
+      expect(ok(['promote', ...d.edit, '$surface'])).toContain('promoted $surface to the library; removed from design.guix')
+      expect(d.library()).toContain('<color name="surface" value="#FFFFFF"')
+      expect(d.screen()).not.toContain('<color name="surface"')
+    })
+
+    test('tokenize --auto: raw colours a visible token has', () => {
+      const d = fresh(form)
+      ok(['promote', ...d.edit, '$surface'])
+      expect(ok(['tokenize', ...d.edit, '--auto'])).toContain('tokenized 1 raw colour: $surface ×1')
+      expect(d.screen('settings.guix')).toContain('fill="$surface"')
+    })
+
+    test('swap a copy onto a component; a component another screen declares asks for promote', () => {
+      const d = fresh(form)
+      ok(['componentize', ...d.edit, '2.1', '--name', 'Card'])
+      expect(ok(['swap', ...d.edit, 'col', '--fill', '#F3F4F6', '--component', 'card'])).toContain('swapped 3.2 onto card')
+      expect(d.screen()).toContain('<instance component="card" w="fill" title="Socks" price="$12" />')
+    })
+  })
+}
