@@ -1,29 +1,34 @@
 // The fine-grained commands: look at and edit a design in small steps, so an
-// agent never has to read or rewrite the whole file. Ported from Popover's gx
-// (tools/gx/main.ts). `gui` runs them flat (`gui outline app.gui`); main.ts
-// builds the same runner as `gx` for Popover's design agent.
+// agent never has to read or rewrite the whole file. The commands are
+// @dotgui/kit's (query, edit, diff); this file reads the arguments, opens the
+// design (doc.ts) and prints the answers. `gui` runs them flat (`gui outline
+// app.gui`); main.ts builds the same runner as `gx`.
 import './dom'
 import { readFileSync } from 'node:fs'
-import { diffHunks, diffLines } from '@dotgui/kit/diff'
 import { CMD } from './name'
-import { baseLibrary, baseMarkup, checkBoard, compactMarkup, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, parse, save, undo, type Workspace } from './doc'
-import { runOp, type Op } from './edit'
-import { specCommand } from './spec'
-import { contextCommand } from './context'
-import { describeSnapshots, gitDiffCommand } from './changes'
+import { baseLibrary, baseMarkup, checkBoard, fail, GxError, isDesignPath, loadDesign, openScreen, otherScreens, save, undo, type Workspace } from './doc'
+import { runOps, type Op } from '@dotgui/kit/query'
+import { diffHunks, diffLines } from '@dotgui/kit/diff'
 import {
   componentsCommand,
+  contextCommand,
+  describeSnapshots,
   findCommand,
   hardcodedCommand,
   inspectCommand,
   mapCommand,
-  screensCommand,
   outlineCommand,
+  prettyDocument,
   refsCommand,
+  screensCommand,
   showCommand,
   stylesCommand,
   tokensCommand,
-} from './read'
+} from '@dotgui/kit/query'
+import { addedIssues, describe as describeLayer, lint, pendingSave, type Filters, type Pattern } from '@dotgui/kit/query'
+import { specCommand } from './spec'
+import { gitDiffCommand } from './changes'
+import { commit, qCommand, queryFor } from './q'
 
 export function help(): string {
   const g = CMD
@@ -43,7 +48,7 @@ look      ${g} map${design}                    the screen at a glance
           ${g} refs${design} <token|component|style>
           ${g} tokens${design} [text] [--type color]  ${g} styles [text]  ${g} components [text]
           ${g} hardcoded${design}              raw colours that could be tokens
-          ${g} context${design} "<request>" [--target <handle>]   what one edit needs, in one answer
+          ${g} context${design} "<request>" [--target <handle>] [--all-screens]   what one edit needs, in one answer
 edit      ${g} set${design} <target> key=value… (key= removes)   target: handles (4.0.1,4.0.3) or a selector
           ${g} text${design} <target> "copy"
           ${g} replace${design} <handle> '<markup>'
@@ -54,12 +59,19 @@ edit      ${g} set${design} <target> key=value… (key= removes)   target: handl
           ${g} token <name> [value] [axis-value=…]      add a token to this screen, or change one (a library token changes in the library, for every screen)
           ${g} componentize <handle> --name "Card" [--also 3.1,3.2]  make it a component; the copies become instances (differences become props)
           ${g} apply '<json ops>'          several edits at once: [{"op":"set","target":"4.0.1","attrs":{"fill":"$primary"}}, …]
+filters   find, set, text, delete (or remove) and duplicate also pick layers by what they are, on this screen or --screen all:
+          ${g} set${design} col --name 'Card*' radius=12      ${g} text${design} --name Title "Hi"      ${g} find${design} instance --of button
+          --name --text --of (component) --uses ($token or style) --fill --stroke --role; values match exactly, 'Card*' or '/re/'
+query     ${g} q${design} "<lines>"             several steps at once, with @dotgui/kit/query: $(selector, filters) and chainable changes
+          ${g} q${design} "$('instance', { of: 'button' }).set({ radius: 12 })"     lines on stdin with -; one save at the end
+          the full reference: @dotgui/kit/query's CHEATSHEET.md
 check     ${g} lint${design}                     lint the screen against its library, and the board (overlap, half x/y) with several screens
           ${g} diff${design}                     what changed since the first edit (a folder) or since git HEAD (a zipped .gui); --raw for lines
           ${g} diff${design} <git ref>           what changed since a commit: "Card: radius 8→12", "new screen: Settings" (--raw for lines)
           ${g} undo${design}                     put back the last edit (folders only; a zipped .gui's history is git)
 format    ${g} spec [tag|attribute]        the element reference, one tag or attribute at a time
-Markup and json can come on stdin instead ('-'). Edits that add lint errors aren't written (--force writes anyway).
+Markup, json and query lines can come on stdin instead ('-'). Edits that add lint errors aren't written (--force writes anyway);
+--dry-run on any edit says what would change, and what lint would add, without writing.
 ${g === 'gx' ? '' : 'A zipped .gui is repacked after an edit and its preview.webp redrawn; --no-preview skips the redraw.\n'}Add --lib to find to search the library (only its tokens' values can change, with ${g} token). --limit N shows more results.`
 }
 
@@ -68,7 +80,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target'])
+const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -170,30 +182,9 @@ function opFor(command: string, args: Args): Op | null {
   }
 }
 
-/**
- * An op as written in `apply` JSON, with the forms agents reach for read the
- * same way: "target" where "targets" is expected (a string or a list), and the reverse.
- */
-function normalizeOp(raw: Record<string, unknown>): Op {
-  const op = { ...raw }
-  const list = (value: unknown) => (Array.isArray(value) ? value : typeof value === 'string' ? [value] : undefined)
-  if (['delete', 'duplicate', 'wrap'].includes(String(op.op))) op.targets ??= list(op.target)
-  else if (op.target === undefined && Array.isArray(op.targets) && op.targets.length === 1) op.target = op.targets[0]
-  if (op.op === 'set' && !op.attrs) fail('set needs "attrs": {"key": "value"}')
-  if (['delete', 'duplicate', 'wrap'].includes(String(op.op)) && !list(op.targets)?.length) fail(`${op.op} needs "targets": ["3.1", …]`)
-  if (['set', 'text', 'replace', 'move', 'unwrap'].includes(String(op.op)) && typeof op.target !== 'string') fail(`${op.op} needs "target": "3.1"`)
-  return op as Op
-}
-
-async function applyOps(ws: Workspace, ops: Op[], force: boolean): Promise<string[]> {
-  const lines = ops.map((raw, index) => {
-    try {
-      return runOp(ws, normalizeOp(raw as unknown as Record<string, unknown>))
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      fail(`${ops.length > 1 ? `op ${index + 1} (${raw.op}): ` : ''}${message}${ops.length > 1 ? '\nnothing was written' : ''}`)
-    }
-  })
+async function applyOps(ws: Workspace, ops: Op[], force: boolean, dryRun = false): Promise<string[]> {
+  const lines = runOps(ws, ops)
+  if (dryRun) return dryRunLines(ws, lines)
   if (!force) await checkBoard(ws)
   save(ws, { force })
   const note = await ws.store.flush()
@@ -201,9 +192,90 @@ async function applyOps(ws: Workspace, ops: Op[], force: boolean): Promise<strin
   return [...lines, `${force ? 'saved (not lint-checked: --force)' : 'saved; lint-checked, no new errors'}${note ? ` · ${note}` : ''}`]
 }
 
-export function prettyDocument(markup: string): string {
-  const doc = parse(markup)
-  return doc ? compactMarkup(doc.documentElement, { full: true }) : markup
+/** What the ops would change, and what lint would add, without writing. */
+function dryRunLines(ws: Workspace, lines: string[]): string[] {
+  const pending = pendingSave(ws, { force: true })
+  if (!pending) return [...lines, 'would change nothing', 'dry run: nothing written']
+  const library = ws.library?.markup
+  const diff = describeSnapshots(
+    { screens: { [ws.name]: ws.markup }, library: pending.nextLibrary !== undefined ? library : undefined },
+    { screens: { [ws.name]: pending.next }, library: pending.nextLibrary },
+  )
+  const issues = addedIssues(lint(ws, ws.markup).issues, lintNext(ws, pending.next, pending.nextLibrary).issues)
+    .map((issue) => `  ${issue.level} ${issue.where ? `${issue.where}: ` : ''}${issue.message}`)
+  return [
+    ...lines,
+    'would change:', ...diff.map((line) => `  ${line}`),
+    ...(issues.length ? ['lint would add:', ...issues] : ['lint: no new issues']),
+    'dry run: nothing written',
+  ]
+}
+
+function lintNext(ws: Workspace, next: string, nextLibrary?: string) {
+  return lint({ ...ws, library: nextLibrary !== undefined ? { markup: nextLibrary, doc: ws.library!.doc } : ws.library }, next)
+}
+
+// ── Filters on the simple commands ──
+// `gui set app.gui col --name 'Card*' radius=12`: with a filter (or --screen
+// all), find/set/text/delete/duplicate select through @dotgui/kit/query, the
+// same engine as `gui q`. Without one, they work exactly as before.
+
+const FILTER_FLAGS = ['name', 'of', 'uses', 'fill', 'stroke', 'role'] as const
+const FILTERED_COMMANDS = new Set(['find', 'set', 'text', 'delete', 'duplicate'])
+const PAIR = /^[A-Za-z_][\w-]*=/
+
+/** A flag's value as a pattern: '/re/i' is a regex; anything else matches as written ('Card*' wildcards). */
+function pattern(value: string): Pattern {
+  const regex = value.match(/^\/(.+)\/([a-z]*)$/)
+  return regex ? new RegExp(regex[1], regex[2]) : value
+}
+
+/** The filters given as flags, or null when there are none. `--text` alone on find is find's own text search. */
+function filtersOf(command: string, args: Args): Filters | null {
+  const filters: Filters = {}
+  for (const key of FILTER_FLAGS) {
+    const value = flag(args, key)
+    if (value !== undefined) filters[key] = pattern(value)
+  }
+  const text = flag(args, 'text')
+  if (text !== undefined && (command !== 'find' || Object.keys(filters).length || args.positional.length)) filters.text = pattern(text)
+  return Object.keys(filters).length ? filters : null
+}
+
+async function filtered(ws: Workspace, command: string, args: Args, filters: Filters, limit: number | undefined): Promise<string[]> {
+  const { $, home } = queryFor(ws)
+  const [a, b] = args.positional
+  switch (command) {
+    case 'find': {
+      const found = $(a, filters)
+      const handles = found.handles()
+      const layers = found.toArray()
+      if (!layers.length) return [`no matches for ${a ?? 'any'} with ${Object.keys(filters).map((key) => `--${key}`).join(' ')}`]
+      const max = limit ?? 20
+      return [
+        ...layers.slice(0, max).map((el, index) => `${handles[index]} ${describeLayer(el)}`),
+        ...(layers.length > max ? [`… +${layers.length - max} more; narrow the query, or pass --limit`] : []),
+      ]
+    }
+    case 'set': {
+      // The selector is optional: `gui set app.gui --name Title fill='$ink'`.
+      const selector = a !== undefined && !PAIR.test(a) ? a : undefined
+      $(selector, filters).set(pairs(args.positional.slice(selector === undefined ? 0 : 1)))
+      break
+    }
+    case 'text': {
+      const [selector, value] = b === undefined ? [undefined, a] : [a, b]
+      $(selector, filters).text(value ?? fail(`usage: ${CMD} text <design> [selector] --name … "copy"`))
+      break
+    }
+    case 'delete':
+      $(a, filters).remove()
+      break
+    case 'duplicate':
+      $(a, filters).duplicate()
+      break
+  }
+  return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
 }
 
 /**
@@ -235,7 +307,9 @@ function editDiff(ws: Workspace, options: { limit?: number; raw?: boolean }): st
 
 /** Runs one command; its answer is a few lines. Throws GxError with a one-line message. */
 export async function run(argv: string[]): Promise<string[]> {
-  const [command, ...rest] = argv
+  const [given, ...rest] = argv
+  // `remove` is query's word for delete.
+  const command = given === 'remove' ? 'delete' : given
   if (!command || command === 'help' || command === '--help' || command === '-h') return [help()]
   if (rest.includes('--help') || rest.includes('-h')) return [help()]
   if (command === 'spec') return specCommand(rest[0])
@@ -243,7 +317,11 @@ export async function run(argv: string[]): Promise<string[]> {
   // The design comes first when it's named: app.gui, a folder, a .guix.
   const target = args.positional.length && isDesignPath(args.positional[0]) ? args.positional.shift() : undefined
   const screen = flag(args, 'screen')
-  if (screen === 'all' && command !== 'find') fail(`--screen all works with ${CMD} find; pick one screen for the others`)
+  const filters = FILTERED_COMMANDS.has(command) ? filtersOf(command, args) : null
+  // Every screen: find, or an edit that selects through query.
+  if (screen === 'all' && command !== 'find' && !(FILTERED_COMMANDS.has(command) && command !== 'find')) {
+    fail(`--screen all works with ${CMD} find, ${CMD} set|text|delete|duplicate, and inside ${CMD} q ({ screen: 'all' }); pick one screen for the others`)
+  }
   const limit = numberFlag(args, 'limit')
   const options = { file: flag(args, 'file'), screen: screen === 'all' ? undefined : screen, noPreview: args.flags.has('no-preview') }
 
@@ -259,9 +337,15 @@ export async function run(argv: string[]): Promise<string[]> {
 
   const ws = loadDesign(target, options)
   const [a] = args.positional
+  if (command === 'q') {
+    return qCommand(ws, input(a), { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  }
+  if (filters || (screen === 'all' && FILTERED_COMMANDS.has(command) && command !== 'find')) {
+    return filtered(ws, command, args, { ...filters, ...(screen === 'all' ? { screen: 'all' } : {}) }, limit)
+  }
   switch (command) {
     case 'context':
-      return contextCommand(ws, need(a, 'context "<request>" [--target <handle>]'), flag(args, 'target'))
+      return contextCommand(ws, need(a, 'context "<request>" [--target <handle>] [--all-screens]'), { target: flag(args, 'target'), allScreens: args.flags.has('all-screens') })
     case 'screens':
       return screensCommand(ws)
     case 'map':
@@ -302,12 +386,12 @@ export async function run(argv: string[]): Promise<string[]> {
         fail('apply takes a JSON array of ops')
       }
       if (!Array.isArray(ops) || !ops.every((op) => typeof op?.op === 'string')) fail('apply takes a JSON array of ops, each with an "op"')
-      return applyOps(ws, ops as Op[], args.flags.has('force'))
+      return applyOps(ws, ops as Op[], args.flags.has('force'), args.flags.has('dry-run'))
     }
     default: {
       const op = opFor(command, args)
       if (!op) fail(`unknown command ${command}; see ${CMD} help`)
-      return applyOps(ws, [op], args.flags.has('force'))
+      return applyOps(ws, [op], args.flags.has('force'), args.flags.has('dry-run'))
     }
   }
 }

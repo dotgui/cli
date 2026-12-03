@@ -69,8 +69,43 @@ gui apply app.gui '[{"op":"set","target":"2.1","attrs":{"radius":"12"}}, …]'  
 gui spec radius                        # the element reference, one tag or attribute at a time
 ```
 
+**Pick layers by what they are.** `find`, `set`, `text`, `delete` (or `remove`)
+and `duplicate` also take filters, on this screen or `--screen all`:
+
+```bash
+gui set app.gui col --name 'Card*' radius=12          # no handle needed
+gui text app.gui --name Title "Your bag"
+gui find app.gui instance --of button
+gui set app.gui --uses Title --screen all fill='$primary'
+```
+
+Filters: `--name`, `--text`, `--of` (component), `--uses` (a `$token` or a
+style), `--fill`, `--stroke`, `--role`. Values match exactly, with `'Card*'`
+wildcards, or as `'/regex/'`. Without a filter the commands work as before.
+
+**Several steps at once: `gui q`.** A few lines of
+[`@dotgui/kit/query`](https://github.com/dotgui/kit/blob/main/src/query/CHEATSHEET.md)
+(jQuery for `.gui`), saved once at the end:
+
+```bash
+gui q app.gui "$('instance', { of: 'button' }).set({ radius: 12 })"
+gui q app.gui "$.outline({ depth: 2 })"          # reads print their answer
+gui q app.gui - <<'EOF'
+const card = $('col', { name: 'Card 2' }).duplicate().set({ name: 'Card 3' })
+card.find('text').eq(0).text('Hat')
+card.find('text').eq(1).text('$30')
+EOF
+```
+
+A selection holds the layers themselves, so an earlier step never makes a
+later one hit the wrong layer, and one script can change every screen and the
+library together. Only `$` is in scope (no files, no `require`). Measured on 8
+everyday edits, it takes 28% fewer calls than the step-by-step commands.
+
 Every edit is lint-checked first: **an edit that adds a lint error isn't
-written**, and the errors are the answer (`--force` writes anyway). Any command
+written**, and the errors are the answer (`--force` writes anyway). `--dry-run`
+on any edit, or on `gui q`, says what would change and what lint would add,
+without writing. Any command
 takes `--screen <name>` for another screen of the design (`find --screen all`
 searches them all). `gui outline --help` prints the full guide.
 

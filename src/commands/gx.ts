@@ -1,12 +1,13 @@
 /**
  * The fine-grained commands, flat on `gui`: look (outline, find, show,
  * inspect, …), edit (set, text, insert, …), diff and undo. Ported from
- * Popover's gx; the runner lives in src/gx/. Loaded only when one of them
+ * Popover's gx; the runner lives in src/gx/, `gui q` in src/gx/q.ts. Loaded only when one of them
  * runs, since it brings a DOM (happy-dom) for CSS selectors.
  */
 export const GX_COMMANDS = new Set([
   'map', 'screens', 'outline', 'find', 'show', 'inspect', 'refs', 'tokens', 'styles', 'components', 'hardcoded', 'context', 'spec',
-  'set', 'text', 'replace', 'insert', 'delete', 'duplicate', 'move', 'wrap', 'unwrap', 'tokenize', 'rename', 'token', 'componentize', 'apply',
+  'set', 'text', 'replace', 'insert', 'delete', 'remove', 'duplicate', 'move', 'wrap', 'unwrap', 'tokenize', 'rename', 'token', 'componentize', 'apply',
+  'q',
   'diff', 'undo',
 ])
 
@@ -14,6 +15,8 @@ export const GX_HELP = `
 Look and edit in small steps (handles like 4.0.2 are layer paths; full guide: gui outline --help):
   look   gui map|screens|outline|find|show|inspect|refs|tokens|styles|components|hardcoded|context <design> …
   edit   gui set|text|replace|insert|delete|duplicate|move|wrap|unwrap|tokenize|rename|token|componentize|apply <design> …
+         filters pick layers by what they are: gui set app.gui col --name 'Card*' radius=12   (--of --text --uses --fill --role)
+  query  gui q <design> "<lines>"   several steps in one go: $('col', { name: 'Card 2' }).duplicate()…   (script on stdin with -)
   check  gui lint <design>   gui diff <design> [<git ref>]   gui undo <design>
   format gui spec [tag|attribute]
   <design> is app.gui, a folder-form .gui, a folder of .guix files, or a .guix; left out, the screen in this folder.

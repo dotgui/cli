@@ -1,7 +1,7 @@
-// gx: the same commands as `gui outline|find|set|…`, built standalone for
-// Popover's design agent, which runs it in the open design's folder:
-//   bun build ../cli/src/gx/main.ts --target node --format esm --minify --outfile src-tauri/gx.mjs
-// Hints it prints say `gx …`; `gx check` and `gx lint` lint the open screen.
+// gx: the same commands as `gui outline|find|set|…`, built standalone
+// (`bun run build:gx`) for running in a design's folder. Hints it prints say
+// `gx …`; `gx check` and `gx lint` lint the open screen. Popover's design agent
+// has its own small gx (popover/tools/gx) over the same @dotgui/kit commands.
 import { setCommandName } from './name'
 import { main } from './run'
 import { lintDesign } from '../commands/lint'
