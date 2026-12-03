@@ -39,9 +39,25 @@ async function renderLayerCommand(abs: string, opts: { out?: string; layer?: str
   // A handle, or the first layer a selector finds.
   const handle = /^\d+(\.\d+)*$/.test(target) ? target : (queryFor(ws).$(target).handles()[0] ?? fail(`nothing matches ${target}`, 1))
   const el = resolveHandle(ws, handle)
-  el.setAttribute('data-gui-target', '1')
+  // The renderer replaces an instance with its component's body, marker and all:
+  // wrap it in a col that takes its size and place, so the layout is the same.
+  let marked: Element = el
+  if (el.tagName === 'instance') {
+    const wrapper = ws.doc.createElementNS(ws.doc.documentElement.namespaceURI, 'col')
+    for (const attr of ['w', 'h', 'x', 'y', 'abs', 'constraint-h', 'constraint-v', 'min-width', 'max-width', 'min-height', 'max-height']) {
+      const value = el.getAttribute(attr)
+      if (value === null) continue
+      wrapper.setAttribute(attr, value)
+      if (['x', 'y', 'abs', 'constraint-h', 'constraint-v'].includes(attr)) el.removeAttribute(attr)
+    }
+    if (el.hasAttribute('w')) el.setAttribute('w', 'fill')
+    if (el.hasAttribute('h')) el.setAttribute('h', 'fill')
+    el.replaceWith(wrapper)
+    wrapper.appendChild(el)
+    marked = wrapper
+  }
+  marked.setAttribute('data-gui-target', '1')
   const markup = serialize(ws.doc)
-  el.removeAttribute('data-gui-target')
   const scale = opts.scale ? Number(opts.scale) : 1
   const padding = opts.padding ? Number(opts.padding) : 8
   if (!Number.isFinite(scale) || scale <= 0) fail('--scale is a positive number, like 0.5 or 2', 2)

@@ -673,3 +673,9 @@ for (const form of ['folder', 'zip'] as const) {
     expect(ok(['insert', ...d.edit, '2.0', '<instance component="icon-search" color="$primary" />'])).toContain('inserted → 2.0.2')
   })
 }
+
+test('gui render --layer draws an instance too', () => {
+  const d = fresh('folder')
+  const out = path.join(ROOT, `button-${counter}.png`)
+  expect(ok(['render', d.design, '--layer', '2.3', '-o', out])).toContain('2.3 at 16,')
+})

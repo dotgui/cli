@@ -54,6 +54,24 @@ gui tokenize <design> --auto [--near 24]                raw colours → the toke
 gui screen <design> add <name> [--from <screen>] · duplicate · rename · delete
 ```
 
+## Components
+```
+gui prop <design> <component>                      its props · add <name> --target <sel> [--bind fill] · rename <old> <new> · remove <name>
+gui props <design> [target] label="Pay"            an instance's props, by real names only
+gui variants <design> <component> state=default,disabled size=m,l [--looks '{"state=disabled":{"fill":"$grey"}}']
+gui variant <design> [target] state=disabled       switch instances by option
+gui set|text|find <design> --component <id> …      inside a component's body (library ones too): every instance follows
+gui icons <design> <svg|folder> --color $ink       SVGs → library icon components; place <instance component="icon-x" color="…" />
+```
+In `gui run`: `$.component('card').find('text').set(…)`, `.addProp(name, target, { bind })`, `.renameProp`, `.removeProp`, `.variants(options, looks)`; on instances `.props({ … })` and `.variant({ state })`.
+
+## Build a screen with the design system
+1. **Look first:** `gui map <design> --design`, `gui components <design>`, `gui tokens <design> --screen all`.
+2. **Resolve the needs:** `gui resolve <design> "header, flight card, primary button, tab bar"` → matched (use it), possible (look at the candidates), missing (built by hand already: componentize it; else build it with the role it names).
+3. **Build from instances and tokens:** `gui screen <design> add <name>`, then `gui insert` / `gui run` with `<instance component="…" prop="…">`. A wrong component or prop name fails and lists the real ones: no look-alikes, no raw values where a token exists.
+4. **Missing parts:** build only what the system lacks, give it its `role`, and name it in your reply as missing. Never fake a component.
+5. **Check:** `gui audit <design> --screen <name>` (look-alikes, raw values, contrast) and `gui render <design> --layer <handle> --screen <name>` for what you changed. Fix, check again, at most three rounds.
+
 **"What could be components?"**
 1. `gui audit <design> --only repeats` (or `gui similar`): every repeated layout on every screen, biggest saving first, each with an id.
 2. Pick the ones that are one thing (a tab bar, a card, a button); skip trivial ones (a lone text and icon). `gui similar <handle>` shows a group's props, variants, options and drift.
