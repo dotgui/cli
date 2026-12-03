@@ -10,8 +10,14 @@ import { baseLibrary, baseMarkup, checkBoard, fail, GxError, isDesignPath, loadD
 import { runOps, type Op } from '@dotgui/kit/query'
 import { diffHunks, diffLines } from '@dotgui/kit/diff'
 import {
+  componentsAcross,
   componentsCommand,
   contextCommand,
+  coverage,
+  refsAcross,
+  screensOf,
+  tokensAcross,
+  type Workspace as KitWorkspace,
   describeSnapshots,
   findCommand,
   hardcodedCommand,
@@ -221,6 +227,23 @@ function lintNext(ws: Workspace, next: string, nextLibrary?: string) {
 // same engine as `gui run`. Without one, they work exactly as before.
 
 const FILTER_FLAGS = ['name', 'of', 'uses', 'fill', 'stroke', 'role'] as const
+const EVERY_SCREEN_COMMANDS = new Set(['find', 'map', 'outline', 'tokens', 'styles', 'components', 'refs', 'hardcoded'])
+
+/** A look on every screen: each under its name (left out when `empty` says so), then the coverage line. */
+function blocks(ws: Workspace, look: (each: KitWorkspace) => string[], empty?: (lines: string[]) => boolean): string[] {
+  const screens = screensOf(ws)
+  const out: string[] = []
+  const none: string[] = []
+  for (const each of screens) {
+    const lines = look(each)
+    if (empty?.(lines)) {
+      none.push(each.name)
+      continue
+    }
+    out.push(`${each.name}:`, ...lines.map((line) => `  ${line}`))
+  }
+  return [...out, `${coverage(screens.length, screens.length)}${none.length ? ` (nothing on ${none.join(', ')})` : ''}`]
+}
 const FILTERED_COMMANDS = new Set(['find', 'set', 'text', 'delete', 'duplicate'])
 const PAIR = /^[A-Za-z_][\w-]*=/
 
@@ -248,11 +271,18 @@ async function filtered(ws: Workspace, command: string, args: Args, filters: Fil
   switch (command) {
     case 'find': {
       const found = $(a, filters)
+      if (args.flags.has('json')) return [JSON.stringify(found.info())]
       const handles = found.handles()
       const layers = found.toArray()
-      if (!layers.length) return [`no matches for ${a ?? 'any'} with ${Object.keys(filters).map((key) => `--${key}`).join(' ')}`]
+      // How many, and on how many screens, when the search covered more than one.
+      const screens = new Set(found.info().map((layer) => layer.screen))
+      const total = filters.screen === 'all' || filters.within === 'all' ? screensOf(ws).length : 1
+      const summary = `${layers.length} match${layers.length === 1 ? '' : 'es'}${total > 1 ? ` on ${screens.size} of ${total} screens` : ''}`
+      if (args.flags.has('count')) return [summary]
+      if (!layers.length) return [`no matches for ${a ?? 'any'}${Object.keys(filters).length ? ` with ${Object.keys(filters).map((key) => `--${key}`).join(' ')}` : ''}`]
       const max = limit ?? 20
       return [
+        ...(total > 1 ? [summary] : []),
         ...layers.slice(0, max).map((el, index) => `${handles[index]} ${describeLayer(el)}`),
         ...(layers.length > max ? [`… +${layers.length - max} more; narrow the query, or pass --limit`] : []),
       ]
@@ -321,11 +351,20 @@ export async function run(argv: string[]): Promise<string[]> {
   if (within !== undefined && flag(args, 'screen') !== undefined && within !== flag(args, 'screen')) fail('give --within or --screen, not both (they mean the same)')
   const inside = within !== undefined && /^\d+(\.\d+)*$/.test(within) ? within : undefined
   const screen = inside ? undefined : within ?? flag(args, 'screen')
-  const filters = FILTERED_COMMANDS.has(command) ? filtersOf(command, args) : null
-  // Every screen: find, or an edit that selects through query.
-  if (screen === 'all' && command !== 'find' && !(FILTERED_COMMANDS.has(command) && command !== 'find')) {
-    fail(`--screen all works with ${CMD} find, ${CMD} set|text|delete|duplicate, and inside ${CMD} q ({ screen: 'all' }); pick one screen for the others`)
+  let filters = FILTERED_COMMANDS.has(command) ? filtersOf(command, args) : null
+  // find --count / --json answer through query: -t keeps its "contains" meaning there.
+  if (command === 'find' && (args.flags.has('count') || args.flags.has('json'))) {
+    if (flag(args, 'value') !== undefined) fail('--count and --json work with a selector and filters, not -v; try --fill, --stroke or a selector like [radius="8"]')
+    const text = flag(args, 'text')
+    filters = { ...filters, ...(text !== undefined && !filters?.text ? { text: `*${text}*` } : {}) }
   }
+  // Every screen: find, or an edit that selects through query.
+  if (screen === 'all' && !EVERY_SCREEN_COMMANDS.has(command) && !FILTERED_COMMANDS.has(command)) {
+    fail(`--screen all works with find, map, outline, tokens, styles, components, refs, hardcoded, set, text, delete, duplicate, and inside ${CMD} run ({ screen: 'all' }); pick one screen for ${command}`)
+  }
+  const everyScreen = screen === 'all'
+  // A screen named outright (not all): the per-screen answer.
+  const oneScreen = screen !== undefined && screen !== 'all'
   const limit = numberFlag(args, 'limit')
   const options = { file: flag(args, 'file'), screen: screen === 'all' ? undefined : screen, noPreview: args.flags.has('no-preview') }
 
@@ -354,8 +393,9 @@ export async function run(argv: string[]): Promise<string[]> {
     case 'screens':
       return screensCommand(ws)
     case 'map':
-      return mapCommand(ws)
+      return everyScreen ? blocks(ws, (each) => mapCommand(each)) : mapCommand(ws)
     case 'outline':
+      if (everyScreen) return blocks(ws, (each) => outlineCommand(each, undefined, { depth: numberFlag(args, 'depth') ?? 2, all: args.flags.has('all'), limit: limit ?? 30 }))
       return outlineCommand(ws, a, { depth: numberFlag(args, 'depth'), all: args.flags.has('all'), limit })
     case 'find': {
       const text = flag(args, 'text')
@@ -363,24 +403,33 @@ export async function run(argv: string[]): Promise<string[]> {
       const query = text ?? value ?? need(a, "find '<selector>' | -t text | -v value")
       const findOptions = { text: text !== undefined, value: value !== undefined, library: args.flags.has('lib'), limit: limit ?? (screen === 'all' ? 8 : undefined) }
       if (screen !== 'all') return findCommand(ws, query, findOptions)
-      // Every screen, the open one first, each under its file name.
-      const screens = [ws, ...otherScreens(ws).map((file) => openScreen(ws, file))]
-      return screens.flatMap((each) => [`${each.name}:`, ...findCommand(each, query, findOptions).map((line) => `  ${line}`)])
+      // Every screen: the ones with matches, under their names, and one line for the rest.
+      const screens = screensOf(ws)
+      const found = screens.map((each) => ({ name: each.name, lines: findCommand(each, query, findOptions) }))
+      const hits = found.filter(({ lines }) => !lines[0]?.startsWith('no matches'))
+      const counted = (lines: string[]) => lines.reduce((sum, line) => sum + (line.startsWith('…') ? Number(line.match(/\+(\d+)/)?.[1] ?? 0) : 1), 0)
+      const total = hits.reduce((sum, { lines }) => sum + counted(lines), 0)
+      const none = found.filter((item) => !hits.includes(item)).map(({ name }) => name)
+      return [
+        `${total} match${total === 1 ? '' : 'es'} on ${hits.length} of ${screens.length} screens${none.length ? ` (none on ${none.join(', ')})` : ''}`,
+        ...hits.flatMap(({ name, lines }) => [`${name}:`, ...lines.map((line) => `  ${line}`)]),
+      ]
     }
     case 'show':
       return showCommand(ws, need(a, 'show <handle>'), { depth: numberFlag(args, 'depth'), full: args.flags.has('full') })
     case 'inspect':
       return inspectCommand(ws, need(a, 'inspect <handle>'))
+    // components and refs cover every screen unless one is named; tokens, styles and hardcoded with --screen all.
     case 'refs':
-      return refsCommand(ws, need(a, 'refs <name>'), { limit })
+      return oneScreen ? refsCommand(ws, need(a, 'refs <name>'), { limit }) : refsAcross(ws, need(a, 'refs <name>'), { limit })
     case 'tokens':
-      return tokensCommand(ws, a, { type: flag(args, 'type'), limit })
+      return everyScreen ? tokensAcross(ws, a, { type: flag(args, 'type'), limit }) : tokensCommand(ws, a, { type: flag(args, 'type'), limit })
     case 'styles':
-      return stylesCommand(ws, a, { limit })
+      return everyScreen ? blocks(ws, (each) => stylesCommand(each, a, { limit }), (lines) => Boolean(lines[0]?.startsWith('no styles'))) : stylesCommand(ws, a, { limit })
     case 'components':
-      return componentsCommand(ws, a, { limit })
+      return oneScreen ? componentsCommand(ws, a, { limit }) : componentsAcross(ws, a, { limit })
     case 'hardcoded':
-      return hardcodedCommand(ws, { limit })
+      return everyScreen ? blocks(ws, (each) => hardcodedCommand(each, { limit }), (lines) => lines.length === 1 && /^no /.test(lines[0])) : hardcodedCommand(ws, { limit })
     case 'undo':
       return [undo(ws) ? 'undid the last edit' : 'nothing to undo']
     case 'apply': {

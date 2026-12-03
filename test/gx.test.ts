@@ -105,11 +105,33 @@ for (const form of ['folder', 'zip'] as const) {
     })
 
     test('refs, tokens, styles, components, hardcoded', () => {
-      expect(ok(['refs', d.design, 'ink'])).toContain('token $ink: 3 uses')
+      // refs and components cover every screen by default; --screen narrows to one.
+      expect(ok(['refs', d.design, 'ink'])).toContain('token $ink: 4 uses on 2 of 2 screens\n  design.guix: 3\n')
+      expect(ok(['refs', d.design, 'ink', '--screen', 'design.guix'])).toContain('token $ink: 3 uses')
       expect(ok(['tokens', d.design, '--type', 'color'])).toContain('$primary color #2563EB (library)')
       expect(ok(['styles', d.design])).toContain('text-style "Body" 16/22 · 5 uses')
-      expect(ok(['components', d.design])).toContain('button "Button" props: label:string (library) · 1 instance')
+      expect(ok(['components', d.design])).toBe('button "Button" props: label:string · 2 uses on 2 screens: design.guix, settings.guix · declared in library\ncovered 2 of 2 screens\n')
+      expect(ok(['components', d.design, '--screen', 'design.guix'])).toContain('button "Button" props: label:string (library) · 1 instance')
       expect(ok(['hardcoded', d.design])).toContain('#6b7280 ×3 (fill) first at 2.0.1')
+    })
+
+    test('--screen all on the look commands, with the coverage line', () => {
+      expect(ok(['tokens', d.design, '--screen', 'all', '--type', 'color'])).toContain('$ink color #111827 · 4 uses on 2 screens: design.guix, settings.guix · declared in library')
+      const outline = ok(['outline', d.design, '--screen', 'all', '--depth', '1'])
+      expect(outline).toContain('design.guix:\n  2 col "Screen"')
+      expect(outline).toContain('settings.guix:\n  0 col "Settings"')
+      expect(outline).toEndWith('covered 2 of 2 screens\n')
+      expect(ok(['hardcoded', d.design, '--screen', 'all'])).toContain('covered 2 of 2 screens')
+      const find = ok(['find', d.design, '-t', 'Cart', '--screen', 'all'])
+      expect(find).toStartWith('1 match on 1 of 2 screens (none on settings.guix)\ndesign.guix:\n')
+      expect(gui(['inspect', d.design, '2.1', '--screen', 'all']).err).toContain('pick one screen for inspect')
+    })
+
+    test('find --count and --json', () => {
+      expect(ok(['find', d.design, 'instance', '--screen', 'all', '--count'])).toBe('2 matches on 2 of 2 screens\n')
+      expect(ok(['find', d.design, '-t', 'cart', '--count'])).toBe('1 match\n')
+      const json = JSON.parse(ok(['find', d.design, 'instance', '--of', 'button', '--json']))
+      expect(json).toEqual([{ handle: '2.3', screen: 'design.guix', tag: 'instance', name: null, text: null, attrs: { component: 'button', label: 'Checkout' } }])
     })
 
     test('context and spec', () => {
