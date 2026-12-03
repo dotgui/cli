@@ -83,14 +83,14 @@ Filters: `--name`, `--text`, `--of` (component), `--uses` (a `$token` or a
 style), `--fill`, `--stroke`, `--role`. Values match exactly, with `'Card*'`
 wildcards, or as `'/regex/'`. Without a filter the commands work as before.
 
-**Several steps at once: `gui q`.** A few lines of
+**Several steps at once: `gui run`.** A few lines of
 [`@dotgui/kit/query`](https://github.com/dotgui/kit/blob/main/src/query/CHEATSHEET.md)
 (jQuery for `.gui`), saved once at the end:
 
 ```bash
-gui q app.gui "$('instance', { of: 'button' }).set({ radius: 12 })"
-gui q app.gui "$.outline({ depth: 2 })"          # reads print their answer
-gui q app.gui - <<'EOF'
+gui run app.gui "$('instance', { of: 'button' }).set({ radius: 12 })"
+gui run app.gui "$.outline({ depth: 2 })"          # reads print their answer
+gui run app.gui - <<'EOF'
 const card = $('col', { name: 'Card 2' }).duplicate().set({ name: 'Card 3' })
 card.find('text').eq(0).text('Hat')
 card.find('text').eq(1).text('$30')
@@ -104,7 +104,7 @@ everyday edits, it takes 28% fewer calls than the step-by-step commands.
 
 Every edit is lint-checked first: **an edit that adds a lint error isn't
 written**, and the errors are the answer (`--force` writes anyway). `--dry-run`
-on any edit, or on `gui q`, says what would change and what lint would add,
+on any edit, or on `gui run`, says what would change and what lint would add,
 without writing. Any command
 takes `--screen <name>` for another screen of the design (`find --screen all`
 searches them all). `gui outline --help` prints the full guide.

@@ -52,6 +52,12 @@ export interface Store extends DesignSource {
   flush(): Promise<string | null>
   /** The design as a package, for the board (RFC-0058); `changed` replaces screens' markup by name. */
   board(changed?: Record<string, string>): GuiPackage
+  /** A new screen file (the caller lint-checks it); fails when the name is taken. */
+  addScreen(name: string, markup: string): void
+  removeScreen(name: string): void
+  renameScreen(from: string, to: string): void
+  /** Puts a file in the package's assets (a package path like assets/icons/x.svg). */
+  addAsset(packagePath: string, bytes: Uint8Array): void
 }
 
 export interface LoadOptions {
@@ -155,6 +161,34 @@ function folderStore(dir: string, file: string | undefined, screen: string | und
       const library = existsSync(libraryFile) ? readFileSync(libraryFile, 'utf8') : undefined
       return { xml: documents[names[0]] ?? '', documents, primary: names[0], library, assets: folderAssets(dir) }
     },
+    addScreen(name, markup) {
+      if (paths.has(name)) fail(`there is already a screen ${name}`)
+      // Beside the others: in screens/ when that's where they are (Popover's layout).
+      const where = subScreens.length && rootScreens.length <= 1 ? screensDir : dir
+      const abs = path.join(where, name)
+      if (existsSync(abs)) fail(`${abs} exists`)
+      writeAtomic(abs, markup)
+      paths.set(name, abs)
+    },
+    removeScreen(name) {
+      const abs = paths.get(name) ?? fail(`no screen ${name}`)
+      unlinkSync(abs)
+      paths.delete(name)
+    },
+    addAsset(packagePath, bytes) {
+      if (!/^assets\/[^\0]+$/.test(packagePath) || packagePath.includes('..')) fail(`assets live under assets/: ${packagePath}`)
+      const abs = path.join(dir, ...packagePath.split('/'))
+      mkdirSync(path.dirname(abs), { recursive: true })
+      writeFileSync(abs, bytes)
+    },
+    renameScreen(from, to) {
+      const abs = paths.get(from) ?? fail(`no screen ${from}`)
+      if (paths.has(to)) fail(`there is already a screen ${to}`)
+      const next = path.join(path.dirname(abs), to)
+      renameSync(abs, next)
+      paths.delete(from)
+      paths.set(to, next)
+    },
   }
 
   if (screen) {
@@ -204,7 +238,7 @@ function packageStore(file: string, options: LoadOptions): Opened {
     pkg.primary = 'design.guix'
   }
   const documents = pkg.documents
-  const primary = pkg.primary
+  let primary = pkg.primary
   let dirty = false
   const label = path.basename(file)
 
@@ -225,7 +259,7 @@ function packageStore(file: string, options: LoadOptions): Opened {
       if (nextLibrary !== undefined) {
         if (pkg.libraryFiles) fail(`${label} splits its library across library/; change library tokens there, not with ${CMD} token`)
         pkg.library = nextLibrary
-        ws.library!.markup = nextLibrary
+        if (ws.library) ws.library.markup = nextLibrary
       }
       ws.markup = next
       dirty = true
@@ -251,6 +285,38 @@ function packageStore(file: string, options: LoadOptions): Opened {
     board(changed = {}) {
       const next = { ...documents, ...changed }
       return { ...pkg, xml: next[primary], documents: next }
+    },
+    addAsset(packagePath, bytes) {
+      if (!/^assets\/[^\0]+$/.test(packagePath) || packagePath.includes('..')) fail(`assets live under assets/: ${packagePath}`)
+      pkg.assets[packagePath] = bytes
+      dirty = true
+    },
+    addScreen(name, markup) {
+      if (documents[name] !== undefined) fail(`there is already a screen ${name} in ${label}`)
+      documents[name] = markup
+      dirty = true
+    },
+    removeScreen(name) {
+      if (documents[name] === undefined) fail(`no screen ${name} in ${label}`)
+      delete documents[name]
+      // The first in file order opens by default now.
+      if (name === primary) {
+        primary = Object.keys(documents).sort()[0]
+        pkg.primary = primary
+        pkg.xml = documents[primary]
+      }
+      dirty = true
+    },
+    renameScreen(from, to) {
+      if (documents[from] === undefined) fail(`no screen ${from} in ${label}`)
+      if (documents[to] !== undefined) fail(`there is already a screen ${to} in ${label}`)
+      documents[to] = documents[from]
+      delete documents[from]
+      if (from === primary) {
+        primary = to
+        pkg.primary = to
+      }
+      dirty = true
     },
   }
 
@@ -292,7 +358,7 @@ export async function checkBoard(ws: Workspace): Promise<void> {
   await checkBoardChanges(ws.store, { [name]: inStyleOf(ws.markup, ws.doc) })
 }
 
-/** The same check for several screens' new markup at once (`gui q`), by screen name. */
+/** The same check for several screens' new markup at once (`gui run`), by screen name. */
 export async function checkBoardChanges(store: Store, changed: Record<string, string>): Promise<void> {
   if (store.screens().length < 2) return
   const moved = Object.entries(changed).some(([name, next]) => {
@@ -315,14 +381,15 @@ function writeFolder(ws: Workspace, next: string, nextLibrary: string | undefine
   const steps = readdirSync(history).filter((entry) => entry.endsWith('.guix')).sort()
   const nextStep = String((Number(steps.at(-1)?.split('-')[0] ?? 0) || 0) + 1).padStart(4, '0')
   writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}`), ws.markup)
-  if (nextLibrary !== undefined && ws.library) {
-    // The library before its first edit, for diff (one for every screen).
+  if (nextLibrary !== undefined) {
+    // The library before its first edit, for diff (one for every screen); empty when an edit made it.
+    const before = ws.library?.markup ?? ''
     const libraryBase = path.join(ws.dir, '.gx', LIBRARY_BASE)
-    if (!existsSync(libraryBase)) writeFileSync(libraryBase, ws.library.markup)
+    if (!existsSync(libraryBase)) writeFileSync(libraryBase, before)
     // Undone with the screen's step (see undo).
-    writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}${LIBRARY_STEP}`), ws.library.markup)
+    writeFileSync(path.join(history, `${nextStep}-${stateName(ws)}${LIBRARY_STEP}`), before)
     writeAtomic(path.join(ws.dir, LIBRARY_FILE), nextLibrary)
-    ws.library.markup = nextLibrary
+    if (ws.library) ws.library.markup = nextLibrary
   }
   writeAtomic(ws.file, next)
   ws.markup = next
@@ -344,7 +411,10 @@ function undoFolder(ws: Workspace): boolean {
   unlinkSync(path.join(history, step))
   const libraryStep = path.join(history, `${step}${LIBRARY_STEP}`)
   if (existsSync(libraryStep)) {
-    writeAtomic(path.join(ws.dir, LIBRARY_FILE), readFileSync(libraryStep, 'utf8'))
+    const previous = readFileSync(libraryStep, 'utf8')
+    // An edit made the library: undoing it removes it.
+    if (previous === '') unlinkSync(path.join(ws.dir, LIBRARY_FILE))
+    else writeAtomic(path.join(ws.dir, LIBRARY_FILE), previous)
     unlinkSync(libraryStep)
   }
   return true
