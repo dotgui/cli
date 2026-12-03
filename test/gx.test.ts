@@ -641,3 +641,12 @@ test('gui insert and replace check the components they place', () => {
   expect(gui(['insert', ...d.edit, '2', '<instance component="button" lable="Go" />']).err).toContain('button has no prop "lable"; did you mean label?; it has: label')
   expect(ok(['insert', ...d.edit, '2', '<instance component="button" label="Help" />'])).toContain('inserted → 2.4')
 })
+
+test('gui resolve and gui audit --screen', () => {
+  const d = fresh('folder')
+  const out = ok(['resolve', d.design, 'button, card, date picker'])
+  expect(out).toContain('"button"       matched   button (library) · props label')
+  expect(out).toContain('"card"         missing   not a component, but built by hand ×2 on 1 screen: gui componentize repeat:')
+  expect(out).toContain('"date picker"  missing   nothing in the design; build it with role="date-picker"')
+  expect(ok(['audit', d.design, '--screen', 'settings'])).toContain('covered 1 of 2 screens')
+})

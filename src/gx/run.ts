@@ -36,7 +36,7 @@ import {
   tokensCommand,
 } from '@dotgui/kit/query'
 import { addedIssues, describe as describeLayer, lint, pendingSave, type Filters, type Pattern } from '@dotgui/kit/query'
-import { audit, auditCheck, auditText, AUDIT_CATEGORIES, similar, similarText, values, valuesText, designMap, flows, flowsText, landmarks, landmarksText, type AuditCategory, type ValuesPart } from '@dotgui/kit/analyze'
+import { audit, auditCheck, auditText, AUDIT_CATEGORIES, similar, similarText, values, valuesText, designMap, flows, flowsText, resolve, resolveText, landmarks, landmarksText, type AuditCategory, type ValuesPart } from '@dotgui/kit/analyze'
 import { specCommand } from './spec'
 import { checkpoint, checkpoints, diffSince, restore } from './checkpoints'
 import agentReference from './agent-reference.md' with { type: 'text' }
@@ -363,7 +363,10 @@ function auditCommand(ws: Workspace, args: Args, limit: number | undefined): str
   const only = flag(args, 'only')?.split(',').map((item) => item.trim()) as AuditCategory[] | undefined
   for (const category of only ?? []) if (!AUDIT_CATEGORIES.includes(category)) fail(`unknown category "${category}"; categories: ${AUDIT_CATEGORIES.join(', ')}`)
   const minUses = numberFlag(args, 'min-uses')
-  const result = audit(ws, { only, minUses })
+  // --screen <name>: that screen's adherence (findings on it; the rest of the design still informs them).
+  const one = flag(args, 'screen') ?? flag(args, 'within')
+  const screens = one && one !== 'all' ? [ws.store.screens().find((name) => name === ws.name || name === ws.name.split('/').pop()) ?? ws.name] : undefined
+  const result = audit(ws, { only, minUses, screens })
   if (args.flags.has('check')) {
     const { remaining, resolved } = auditCheck(result, args.positional)
     const lines = [
@@ -657,6 +660,14 @@ export async function run(argv: string[]): Promise<string[]> {
     const near = numberFlag(args, 'near')
     $.autoTokenize({ near })
     return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  }
+  if (command === 'resolve') {
+    // Needs as one comma-separated argument, or several.
+    const needs = args.positional.join(',').split(',').map((need) => need.trim()).filter(Boolean)
+    if (!needs.length) fail(`usage: ${CMD} resolve <design> "header, flight card, primary button"`)
+    const result = resolve(ws, needs)
+    const home = ws.store.screens().find((name) => name === ws.name || name === ws.name.split('/').pop()) ?? ws.name
+    return args.flags.has('json') ? [JSON.stringify(result)] : resolveText(result, home)
   }
   if (command === 'landmarks') return args.flags.has('json') ? [JSON.stringify(landmarks(ws))] : landmarksText(landmarks(ws))
   if (command === 'flows') return args.flags.has('json') ? [JSON.stringify(flows(ws))] : flowsText(flows(ws))
