@@ -559,3 +559,26 @@ for (const form of ['folder', 'zip'] as const) {
     })
   })
 }
+
+for (const form of ['folder', 'zip'] as const) {
+  describe(`${form} form: safe delete and screens`, () => {
+    test('a token or style still in use is not deleted without --force', () => {
+      const d = fresh(form)
+      expect(gui(['delete', ...d.edit, '0.0']).err).toContain('$surface is used 1 time on 1 screen (gui refs surface); change those first, or --force')
+      expect(gui(['delete', ...d.edit, '1.0']).err).toContain('text-style "Body" is used 5 times on 1 screen')
+      expect(d.screen()).toContain('<color name="surface"')
+    })
+
+    test('gui screen add, duplicate, rename, delete', () => {
+      const d = fresh(form)
+      expect(ok(['screen', ...d.edit, 'add', '03-checkout'])).toStartWith('added screen 03-checkout.guix "Checkout"')
+      expect(d.screen('03-checkout.guix')).toContain('<text name="Title" value="Checkout"')
+      expect(ok(['screen', ...d.edit, 'duplicate', 'settings', '04-profile', '--title', 'Profile'])).toStartWith('duplicated settings.guix → 04-profile.guix')
+      expect(ok(['screen', ...d.edit, 'rename', '04-profile', '04-account'])).toStartWith('renamed 04-profile.guix → 04-account.guix')
+      expect(d.screen('04-account.guix')).toContain('<gui version="0.4.4" name="Profile">')
+      expect(ok(['screen', ...d.edit, 'delete', '03-checkout'])).toStartWith('deleted screen 03-checkout.guix')
+      expect(ok(['screens', d.design])).toContain('04-account.guix "Profile"')
+      expect(gui(['screen', ...d.edit, 'add', 'bad name']).err).toContain("can't be a screen's file name")
+    })
+  })
+}

@@ -20,6 +20,10 @@ import {
   type Workspace as KitWorkspace,
   describeSnapshots,
   findCommand,
+  findScreen,
+  inStyleOf,
+  layoutRoot,
+  parse,
   hardcodedCommand,
   inspectCommand,
   mapCommand,
@@ -37,6 +41,7 @@ import { specCommand } from './spec'
 import { gitDiffCommand } from './changes'
 import { commit, runScript, queryFor } from './script'
 import type { Query } from '@dotgui/kit/query'
+import { lintMarkup } from '@dotgui/kit/lint'
 
 export function help(): string {
   const g = CMD
@@ -88,7 +93,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['component', 'near', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
+const VALUE_FLAGS = new Set(['component', 'near', 'title', 'from', 'size', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -158,7 +163,7 @@ function opFor(command: string, args: Args): Op | null {
       return { op: 'insert', parent: need(a, "insert <parent> [--at N] '<markup>'"), at: numberFlag(args, 'at'), markup: input(b) }
     }
     case 'delete':
-      return { op: 'delete', targets: args.positional.length ? args.positional : fail(`usage: ${CMD} delete <target>…`) }
+      return { op: 'delete', targets: args.positional.length ? args.positional : fail(`usage: ${CMD} delete <target>…`), force: args.flags.has('force') }
     case 'duplicate':
       return { op: 'duplicate', targets: args.positional.length ? args.positional : fail(`usage: ${CMD} duplicate <target>…`) }
     case 'move':
@@ -198,6 +203,104 @@ async function applyOps(ws: Workspace, ops: Op[], force: boolean, dryRun = false
   const note = await ws.store.flush()
   // Said outright, so the agent doesn't spend a turn on lint or diff.
   return [...lines, `${force ? 'saved (not lint-checked: --force)' : 'saved; lint-checked, no new errors'}${note ? ` · ${note}` : ''}`]
+}
+
+/** A screen's file name: `checkout` → `checkout.guix`; letters, digits, dots, dashes and underscores only. */
+function screenFile(name: string): string {
+  const file = name.endsWith('.guix') ? name : `${name}.guix`
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.guix$/.test(file)) fail(`"${name}" can't be a screen's file name: use letters, digits, dots, dashes or underscores`)
+  if (file === 'library.guix') fail('library.guix is the library, not a screen')
+  return file
+}
+
+/** The markup without the root's board place (x/y), so a copy doesn't sit on the original. */
+function unplaced(markup: string): string {
+  const doc = parse(markup) ?? fail('that screen does not parse')
+  const root = layoutRoot(doc)
+  if (!root || (!root.hasAttribute('x') && !root.hasAttribute('y'))) return markup
+  root.removeAttribute('x')
+  root.removeAttribute('y')
+  return inStyleOf(markup, doc)
+}
+
+function retitled(markup: string, title: string | undefined): string {
+  if (title === undefined) return markup
+  const doc = parse(markup) ?? fail('that screen does not parse')
+  doc.documentElement.setAttribute('name', title)
+  return inStyleOf(markup, doc)
+}
+
+/**
+ * `gui screen add|duplicate|rename|delete`: screens as files, so an agent never
+ * assembles one by hand. A new screen is lint-checked against the library.
+ */
+async function screenCommand(ws: Workspace, args: Args): Promise<string[]> {
+  const [action, first, second] = args.positional
+  const store = ws.store
+  const find = (query: string | undefined, usage: string) => findScreen(store, null, need(query, usage))
+  const lintNew = (name: string, markup: string) => {
+    const errors = lintMarkup(markup, { library: ws.library?.markup }).errors
+    if (errors.length) fail(`not written: ${name} would have ${errors.length} lint error${errors.length === 1 ? '' : 's'}\n${errors.slice(0, 6).map((issue) => `  ${issue.message}`).join('\n')}`)
+  }
+  let line: string
+  switch (action) {
+    case 'add': {
+      const name = screenFile(need(first, 'screen add <name> [--from <screen>] [--size 390x844] [--title "Name"]'))
+      const title = flag(args, 'title') ?? name.replace(/^\d+[-_]/, '').replace(/\.guix$/, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+      let markup: string
+      const from = flag(args, 'from')
+      if (from) {
+        markup = retitled(unplaced(store.markupOf(findScreen(store, null, from))), title)
+      } else {
+        // A blank screen like the open one: its version, platform, width, height and background.
+        const root = layoutRoot(ws.doc)
+        const size = flag(args, 'size')?.match(/^(\d+)x(\d+)$/)
+        if (flag(args, 'size') && !size) fail('--size looks like 390x844')
+        const w = size?.[1] ?? root?.getAttribute('w') ?? '390'
+        const h = size?.[2] ?? root?.getAttribute('h')
+        // Its background too, unless that's a token only the open screen declares.
+        const ownFill = root?.getAttribute('fill')
+        const token = ownFill?.match(/^\$([A-Za-z_][\w-]*)$/)?.[1]
+        const fill = token && !new RegExp(`<(color|number|string)\\b[^>]*\\bname="${token}"`).test(ws.library?.markup ?? '') ? undefined : ownFill
+        const gui = ws.doc.documentElement
+        const platform = gui.getAttribute('platform')
+        markup = `<gui version="${gui.getAttribute('version') ?? '0.4.5'}" name="${title.replace(/"/g, '&quot;')}"${platform ? ` platform="${platform}"` : ''}>\n  <col w="${w}"${h ? ` h="${h}"` : ''}${fill ? ` fill="${fill}"` : ''} p="16" gap="16">\n    <text name="Title" value="${title.replace(/"/g, '&quot;')}" font-size="24" font-weight="700" />\n  </col>\n</gui>\n`
+      }
+      lintNew(name, markup)
+      store.addScreen(name, markup)
+      line = `added screen ${name} "${title}"${from ? ` from ${from}` : ''}`
+      break
+    }
+    case 'duplicate': {
+      const source = find(first, 'screen duplicate <screen> <new name> [--title "Name"]')
+      const name = screenFile(need(second, 'screen duplicate <screen> <new name>'))
+      const markup = retitled(unplaced(store.markupOf(source)), flag(args, 'title'))
+      lintNew(name, markup)
+      store.addScreen(name, markup)
+      line = `duplicated ${source} → ${name}`
+      break
+    }
+    case 'rename': {
+      const source = find(first, 'screen rename <screen> <new name> [--title "Name"]')
+      const name = screenFile(need(second, 'screen rename <screen> <new name>'))
+      if (name !== source) store.renameScreen(source, name)
+      const title = flag(args, 'title')
+      if (title !== undefined) store.replace(name, retitled(store.markupOf(name), title))
+      line = `renamed ${source} → ${name}${title !== undefined ? ` "${title}"` : ''}`
+      break
+    }
+    case 'delete': {
+      const source = find(first, 'screen delete <screen>')
+      if (store.screens().length === 1) fail(`${source} is the design's only screen`)
+      store.removeScreen(source)
+      line = `deleted screen ${source}; ${CMD} audit --only components checks nothing used a component it declared`
+      break
+    }
+    default:
+      fail(`usage: ${CMD} screen add|duplicate|rename|delete …`)
+  }
+  const note = await store.flush()
+  return [line, `saved${note ? ` · ${note}` : ''}`]
 }
 
 /**
@@ -426,6 +529,7 @@ export async function run(argv: string[]): Promise<string[]> {
   const ws = loadDesign(target, options)
   const [a] = args.positional
   if (command === 'audit') return auditCommand(ws, args, limit)
+  if (command === 'screen') return screenCommand(ws, args)
   // Filters plus where to look (--within all, or inside a handle).
   const where = (given: Filters | null): Filters => ({ ...given, ...(screen === 'all' ? { screen: 'all' } : {}), ...(inside ? { within: inside } : {}) })
   // Design-system edits through query: promote, swap, componentize a similar group, tokenize --auto.

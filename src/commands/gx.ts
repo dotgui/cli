@@ -7,7 +7,7 @@
 export const GX_COMMANDS = new Set([
   'map', 'screens', 'outline', 'find', 'show', 'inspect', 'refs', 'tokens', 'styles', 'components', 'hardcoded', 'context', 'spec',
   'set', 'text', 'replace', 'insert', 'delete', 'remove', 'duplicate', 'move', 'wrap', 'unwrap', 'tokenize', 'rename', 'token', 'componentize', 'apply',
-  'run', 'audit', 'similar', 'values', 'landmarks', 'flows', 'promote', 'swap',
+  'run', 'audit', 'similar', 'values', 'landmarks', 'flows', 'promote', 'swap', 'screen',
   'diff', 'undo',
 ])
 
@@ -23,6 +23,7 @@ Look and edit in small steps (handles like 4.0.2 are layer paths; full guide: gu
   nav    gui landmarks <design> · gui flows <design>   header, back, tab bar per screen; top-level vs deeper screens
   system gui promote <design> <name> · gui swap <design> <target> --component X · gui componentize <design> repeat:<id> --name X
          gui tokenize <design> --auto [--near 24]   library, look-alikes onto components, a similar group into one component, raw colours into tokens
+  screen gui screen <design> add <name> [--from <screen>] [--size 390x844] · duplicate <screen> <name> · rename <screen> <name> · delete <screen>
   audit  gui audit <design> [--only values,drift,a11y,nav,tokens,components] [--json]   every screen; --check [ids] fails while they remain
   check  gui lint <design>   gui diff <design> [<git ref>]   gui undo <design>
   format gui spec [tag|attribute]
