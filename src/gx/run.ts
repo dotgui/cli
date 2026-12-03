@@ -42,7 +42,7 @@ import { checkpoint, checkpoints, diffSince, restore } from './checkpoints'
 import agentReference from './agent-reference.md' with { type: 'text' }
 import { gitDiffCommand } from './changes'
 import { commit, runScript, queryFor } from './script'
-import type { Query } from '@dotgui/kit/query'
+import type { PropType, Query, VariantLooks } from '@dotgui/kit/query'
 import { lintMarkup } from '@dotgui/kit/lint'
 
 export function help(): string {
@@ -95,7 +95,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['component', 'near', 'title', 'from', 'size', 'since', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
+const VALUE_FLAGS = new Set(['bind', 'looks', 'component', 'near', 'title', 'from', 'size', 'since', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -424,7 +424,7 @@ function blocks(ws: Workspace, look: (each: KitWorkspace) => string[], empty?: (
   }
   return [...out, `${coverage(screens.length, screens.length)}${none.length ? ` (nothing on ${none.join(', ')})` : ''}`]
 }
-const FILTERED_COMMANDS = new Set(['find', 'set', 'text', 'delete', 'duplicate'])
+const FILTERED_COMMANDS = new Set(['find', 'set', 'text', 'delete', 'duplicate', 'props', 'variant'])
 const PAIR = /^[A-Za-z_][\w-]*=/
 
 /** A flag's value as a pattern: '/re/i' is a regex; anything else matches as written ('Card*' wildcards). */
@@ -448,9 +448,16 @@ function filtersOf(command: string, args: Args): Filters | null {
 async function filtered(ws: Workspace, command: string, args: Args, filters: Filters, limit: number | undefined): Promise<string[]> {
   const { $, home } = queryFor(ws)
   const [a, b] = args.positional
+  // --component <id>: inside that component's body (or variant), wherever it's declared.
+  const inside = flag(args, 'component')
+  const pick = (selector: string | undefined, given: Filters) => {
+    if (!inside) return $(selector, given)
+    const { screen: _screen, within: _within, ...rest } = given
+    return $.component(inside).find(selector, rest)
+  }
   switch (command) {
     case 'find': {
-      const found = $(a, filters)
+      const found = pick(a, filters)
       if (args.flags.has('json')) return [JSON.stringify(found.info())]
       const handles = found.handles()
       const layers = found.toArray()
@@ -470,20 +477,70 @@ async function filtered(ws: Workspace, command: string, args: Args, filters: Fil
     case 'set': {
       // The selector is optional: `gui set app.gui --name Title fill='$ink'`.
       const selector = a !== undefined && !PAIR.test(a) ? a : undefined
-      $(selector, filters).set(pairs(args.positional.slice(selector === undefined ? 0 : 1)))
+      pick(selector, filters).set(pairs(args.positional.slice(selector === undefined ? 0 : 1)))
       break
     }
     case 'text': {
       const [selector, value] = b === undefined ? [undefined, a] : [a, b]
-      $(selector, filters).text(value ?? fail(`usage: ${CMD} text <design> [selector] --name … "copy"`))
+      pick(selector, filters).text(value ?? fail(`usage: ${CMD} text <design> [selector] --name … "copy"`))
       break
     }
     case 'delete':
-      $(a, filters).remove()
+      pick(a, filters).remove()
       break
     case 'duplicate':
-      $(a, filters).duplicate()
+      pick(a, filters).duplicate()
       break
+    // An instance's props by name, and its variant by option.
+    case 'props': {
+      const selector = a !== undefined && !PAIR.test(a) ? a : undefined
+      pick(selector ?? 'instance', filters).props(pairs(args.positional.slice(selector === undefined ? 0 : 1)))
+      break
+    }
+    case 'variant': {
+      const selector = a !== undefined && !PAIR.test(a) ? a : undefined
+      const values = pairs(args.positional.slice(selector === undefined ? 0 : 1))
+      pick(selector ?? 'instance', filters).variant(Object.fromEntries(Object.entries(values).map(([axis, value]) => [axis, value ?? ''])))
+      break
+    }
+  }
+  return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+}
+
+/**
+ * `gui prop <component> add <name> --target <selector> [--type T] [--bind attr]`,
+ * `gui prop <component> rename <old> <new>`, `gui prop <component> remove <name>`,
+ * `gui variants <component> state=default,disabled size=m,l [--looks '<json>']`.
+ */
+async function componentCommand(ws: Workspace, command: string, args: Args): Promise<string[]> {
+  const { $, home } = queryFor(ws)
+  const [id, action, first, second] = args.positional
+  const component = $.component(need(id, `${command} <design> <component> …`))
+  if (command === 'prop') {
+    if (action === 'add') {
+      const type = flag(args, 'type') as PropType | undefined
+      component.addProp(need(first, 'prop <component> add <name> --target <selector>'), flag(args, 'target') ?? fail('add needs --target: the layer inside the component it changes, e.g. --target text or --target "#title"'), { type, bind: flag(args, 'bind') })
+    } else if (action === 'rename') component.renameProp(need(first, 'prop <component> rename <old> <new>'), need(second, 'prop <component> rename <old> <new>'))
+    else if (action === 'remove') component.removeProp(need(first, 'prop <component> remove <name>'))
+    else if (action === undefined || action === 'list') return component.props().map((prop) => `${prop.name}  ${prop.type}${prop.bind ? ` → ${prop.bind}` : ''}${prop.target ? ` on ${prop.target}` : ''}`)
+    else fail(`usage: ${CMD} prop <design> <component> [list|add|rename|remove] …`)
+  } else {
+    const axes: Record<string, string[]> = {}
+    for (const pair of args.positional.slice(1)) {
+      const [axis, values] = pair.split('=')
+      if (!axis || !values) fail(`options look like state=default,disabled (got ${pair})`)
+      axes[axis] = values.split(',').map((value) => value.trim()).filter(Boolean)
+    }
+    let looks: VariantLooks = {}
+    const given = flag(args, 'looks')
+    if (given) {
+      try {
+        looks = JSON.parse(given) as VariantLooks
+      } catch {
+        fail(`--looks is JSON: '{"state=disabled": {"fill": "$grey"}}'`)
+      }
+    }
+    component.variants(axes, looks)
   }
   return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
 }
@@ -620,7 +677,9 @@ export async function run(argv: string[]): Promise<string[]> {
   if (command === 'run') {
     return runScript(ws, input(a), { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
   }
-  if (filters || inside || (screen === 'all' && FILTERED_COMMANDS.has(command) && command !== 'find')) {
+  if (command === 'prop' || command === 'variants') return componentCommand(ws, command, args)
+  const inComponent = flag(args, 'component') !== undefined && FILTERED_COMMANDS.has(command)
+  if (filters || inside || inComponent || command === 'props' || command === 'variant' || (screen === 'all' && FILTERED_COMMANDS.has(command) && command !== 'find')) {
     if (inside && !FILTERED_COMMANDS.has(command)) fail(`--within <handle> works with find, set, text, delete and duplicate`)
     return filtered(ws, command, args, { ...filters, ...(screen === 'all' ? { screen: 'all' } : {}), ...(inside ? { within: inside } : {}) }, limit)
   }

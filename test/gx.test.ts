@@ -617,3 +617,20 @@ test('audit → components: repeats in the audit, componentize repeat:<id> on th
   expect(made).toContain('left as they are: 1 near copy (2.3): their optional layers differ')
   expect(ok(['audit', d.design, '--check', `repeats:${id}`])).toBe(`resolved repeats:${id}\ncovered 2 of 2 screens · nothing remains\n`)
 })
+
+for (const form of ['folder', 'zip'] as const) {
+  test(`${form} form: editing components — body, props, variants`, () => {
+    const d = fresh(form)
+    expect(ok(['prop', d.design, 'button'])).toBe('label  string on button-label\n')
+    expect(gui(['props', ...d.edit, 'lable=Pay']).err).toContain('button has no prop "lable"; it has: label')
+    ok(['props', ...d.edit, 'label=Pay'])
+    expect(ok(['set', ...d.edit, '--component', 'button', 'row', 'align=middle-center', 'radius=12'])).toContain('on library 2.0.1')
+    expect(ok(['prop', ...d.edit, 'button', 'add', 'tone', '--target', 'row', '--bind', 'fill'])).toContain('added prop tone (color) to button, on button-row')
+    ok(['prop', ...d.edit, 'button', 'rename', 'label', 'text'])
+    expect(d.screen('settings.guix')).toContain('<instance component="button" text="Save" />')
+    expect(ok(['variants', ...d.edit, 'button', 'state=default,disabled', '--looks', '{"state=disabled":{"fill":"#9CA3AF"}}'])).toContain('made button a set of 2 variants (state: default | disabled); 2 instances now button-default')
+    expect(ok(['variant', ...d.edit, '--screen', 'all', 'state=disabled'])).toContain('variant 2.3 → button-disabled, settings.guix 0.1 → button-disabled')
+    expect(d.library()).toContain('<variant id="button-disabled" state="disabled">')
+    expect(gui(['variant', ...d.edit, 'state=nope']).err).toContain('button has no state=nope; state: default | disabled')
+  })
+}
