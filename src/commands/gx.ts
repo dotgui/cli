@@ -24,7 +24,7 @@ Look and edit in small steps (handles like 4.0.2 are layer paths; full guide: gu
   system gui promote <design> <name> · gui swap <design> <target> --component X · gui componentize <design> repeat:<id> --name X
          gui tokenize <design> --auto [--near 24]   library, look-alikes onto components, a similar group into one component, raw colours into tokens
   screen gui screen <design> add <name> [--from <screen>] [--size 390x844] · duplicate <screen> <name> · rename <screen> <name> · delete <screen>
-  audit  gui audit <design> [--only values,drift,a11y,nav,tokens,components] [--json]   every screen; --check [ids] fails while they remain
+  audit  gui audit <design> [--only values,drift,a11y,nav,repeats,tokens,components] [--json]   every screen; --check [ids] fails while they remain
   keep   gui checkpoint <design> [name] · gui checkpoints · gui restore <design> <name> · gui diff <design> --since <name>
   agents gui reference (the cheat sheet for prompts) · gui commands [--read-only|--writes|--json]
   check  gui lint <design>   gui diff <design> [<git ref>]   gui undo <design>

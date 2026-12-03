@@ -480,7 +480,7 @@ describe('gui audit', () => {
     const d = fresh('folder')
     const out = ok(['audit', d.design])
     expect(out).toContain('error a11y:b95a  text #6b7280 on #f3f4f6: 4.4:1, below 4.5:1 ×2\n      at design.guix 2.1.1, 2.2.1')
-    expect(out).toEndWith('covered 2 of 2 screens · 4 findings (a11y 1, values 3)\n')
+    expect(out).toEndWith('covered 2 of 2 screens · 5 findings (a11y 1, values 3, repeats 1)\n')
     expect(ok(['audit', d.design, '--only', 'values'])).toEndWith('· 3 findings (values 3)\n')
     expect(JSON.parse(ok(['audit', d.design, '--json'])).covered).toBe(2)
     expect(gui(['audit', d.design, '--only', 'colour']).err).toContain('unknown category "colour"')
@@ -501,7 +501,7 @@ test('gui similar: repeated layouts across screens, with the component they woul
   const out = ok(['similar', d.design])
   expect(out).toContain('"Card"  ×2 on 1 screen  (3 layers each)')
   expect(out).toContain('  props     title (text), price (text)')
-  expect(out).toContain('  make it   gui componentize --screen design.guix 2.1 --name "Card" --also 2.2')
+  expect(out).toContain('  make it   gui componentize repeat:4e86 --name "Card"')
   expect(out).toEndWith('covered 2 of 2 screens · 1 group\n')
   expect(ok(['similar', d.design, '2.2'])).toContain('"Card"')
   expect(JSON.parse(ok(['similar', d.design, '--json'])).groups[0].count).toBe(2)
@@ -602,4 +602,18 @@ test('gui commands and gui reference', () => {
   expect(ok(['commands', '--writes']).split('\n')).toContain('run')
   expect(JSON.parse(ok(['commands', '--json'])).find((item: { name: string }) => item.name === 'set')).toEqual({ name: 'set', writes: true })
   expect(ok(['reference'])).toStartWith('# gui — reference for agents')
+})
+
+test('audit → components: repeats in the audit, componentize repeat:<id> on the copies built the same, then --check', () => {
+  const d = fresh('folder')
+  // A third card with an extra layer: a near copy.
+  ok(['insert', ...d.edit, '2', '--at', '3', '<col name="Card 3" w="fill" radius="8" fill="#F3F4F6" p="12" gap="4"><text value="Hat" text-style="Body" fill="$ink" /><text value="$30" text-style="Body" fill="#6B7280" /><text value="New" text-style="Body" /></col>'])
+  const audit = ok(['audit', d.design, '--only', 'repeats'])
+  const id = audit.match(/repeats:([0-9a-f]{4})/)![1]
+  expect(audit).toContain(`warn  repeats:${id}  "Card" ×3 on 1 screen could be one component (2 built the same, 1 near)`)
+  expect(audit).toContain(`fix gui componentize repeat:${id} --name "Card"`)
+  const made = ok(['componentize', ...d.edit, `repeat:${id}`, '--name', 'Card'])
+  expect(made).toContain('made component card "Card"')
+  expect(made).toContain('left as they are: 1 near copy (2.3): their optional layers differ')
+  expect(ok(['audit', d.design, '--check', `repeats:${id}`])).toBe(`resolved repeats:${id}\ncovered 2 of 2 screens · nothing remains\n`)
 })

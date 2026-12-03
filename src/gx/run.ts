@@ -335,13 +335,23 @@ async function screenCommand(ws: Workspace, args: Args): Promise<string[]> {
  * every copy on every screen), or a selector, handle and filters as the
  * simple commands take them.
  */
-function selectionFor(ws: Workspace, $: Query, target: string | undefined, filters: Filters) {
+function selectionFor(ws: Workspace, $: Query, target: string | undefined, filters: Filters): { selection: ReturnType<Query>; left: string[] } {
   if (target?.startsWith('repeat:')) {
     const group = similar(ws).groups.find((item) => item.id === target) ?? fail(`no ${target}; ${CMD} similar lists the groups`)
-    const [first, ...rest] = group.uses.map((use) => $.screen(use.screen)(use.handle))
-    return rest.reduce((all, one) => all.add(one), first)
+    // Only the copies built the same: componentize and swap need one structure. Near copies are named, not skipped silently.
+    const exact = group.uses.filter((use) => use.exact !== false)
+    const multi = group.screens.length > 1
+    const left = group.uses.filter((use) => use.exact === false).map((use) => (multi ? `${use.screen} ${use.handle}` : use.handle))
+    const [first, ...rest] = exact.map((use) => $.screen(use.screen)(use.handle))
+    return { selection: rest.reduce((all, one) => all.add(one), first), left }
   }
-  return $(target, filters)
+  return { selection: $(target, filters), left: [] }
+}
+
+/** The line for near copies an edit left as they are. */
+function leftOut(left: string[]): string[] {
+  if (!left.length) return []
+  return [`left as they are: ${left.length} near cop${left.length === 1 ? 'y' : 'ies'} (${left.slice(0, 6).join(', ')}${left.length > 6 ? ', …' : ''}): their optional layers differ; ${CMD} similar shows how`]
 }
 
 /**
@@ -574,14 +584,16 @@ export async function run(argv: string[]): Promise<string[]> {
   if (command === 'swap') {
     const component = flag(args, 'component') ?? fail(`usage: ${CMD} swap <design> <target> --component <id>   (target: a handle, a selector with filters, or repeat:<id> from ${CMD} similar)`)
     const { $, home } = queryFor(ws)
-    selectionFor(ws, $, a, where(filters)).swap(component)
-    return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+    const { selection, left } = selectionFor(ws, $, a, where(filters))
+    selection.swap(component)
+    return [...(await commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })), ...leftOut(left)]
   }
   if (command === 'componentize' && (a?.startsWith('repeat:') || filters || screen === 'all' || inside)) {
     const { $, home } = queryFor(ws)
     const name = flag(args, 'name') ?? fail('componentize needs --name "Card"')
-    selectionFor(ws, $, a, where(filters)).componentize(name)
-    return commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+    const { selection, left } = selectionFor(ws, $, a, where(filters))
+    selection.componentize(name)
+    return [...(await commit($, ws, home, { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })), ...leftOut(left)]
   }
   if (command === 'tokenize' && args.flags.has('auto')) {
     const { $, home } = queryFor(ws)

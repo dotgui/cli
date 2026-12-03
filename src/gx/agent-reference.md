@@ -54,6 +54,12 @@ gui tokenize <design> --auto [--near 24]                raw colours → the toke
 gui screen <design> add <name> [--from <screen>] · duplicate · rename · delete
 ```
 
+**"What could be components?"**
+1. `gui audit <design> --only repeats` (or `gui similar`): every repeated layout on every screen, biggest saving first, each with an id.
+2. Pick the ones that are one thing (a tab bar, a card, a button); skip trivial ones (a lone text and icon). `gui similar <handle>` shows a group's props, variants, options and drift.
+3. `gui componentize <design> repeat:<id> --name "Card"`, or `gui swap <design> repeat:<id> --component card` when it copies a component that exists. Only copies built the same change; near copies (optional layers) are named in the answer: match them first, or leave them.
+4. `gui audit <design> --check repeats:<id> …` exits 0 when they're done. Say which groups you left, and why.
+
 ## Check and keep
 ```
 gui audit <design> --check [ids…]       exits 1 while those findings (or any error) remain
