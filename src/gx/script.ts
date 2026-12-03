@@ -1,10 +1,10 @@
-// `gui q`: a few lines of @dotgui/kit/query run on a design, then one lint-
+// `gui run`: a few lines of @dotgui/kit/query run on a design, then one lint-
 // checked save. Also the engine behind the simple commands when they're given
 // filters (`gui set app.gui col --name 'Card*' radius=12`), so both ways find
 // layers the same way and answer the same way.
 //
-//   gui q app.gui "$('instance', { of: 'button' }).set({ radius: 12 })"
-//   gui q app.gui <<'EOF'
+//   gui run app.gui "$('instance', { of: 'button' }).set({ radius: 12 })"
+//   gui run app.gui <<'EOF'
 //   const card = $('col', { name: 'Card 2' }).duplicate()
 //   card.find('text').eq(0).text('Hat')
 //   EOF
@@ -87,7 +87,7 @@ function show(value: unknown, changed: boolean): string[] {
 }
 
 /**
- * `$` as a script sees it: the same, except that `gui q` saves at the end, so
+ * `$` as a script sees it: the same, except that `gui run` saves at the end, so
  * a `$.save()` in the script (the cheat sheet ends with one) does nothing
  * rather than taking the changes before they're written. `$.screen()` gives
  * the same view of another screen.
@@ -107,8 +107,8 @@ function scriptView($: Query): Query {
  * scripts come from your own agent, and this keeps them to the design. It is
  * not a security boundary for untrusted code.
  */
-export async function qCommand(ws: Workspace, script: string, options: CommitOptions = {}): Promise<string[]> {
-  if (!script.trim()) fail("give the query lines, e.g. gui q app.gui \"$('text', { name: 'Title' }).text('Hi')\"")
+export async function runScript(ws: Workspace, script: string, options: CommitOptions = {}): Promise<string[]> {
+  if (!script.trim()) fail("give the query, e.g. gui run app.gui \"$('text', { name: 'Title' }).text('Hi')\"")
   const { $, home } = queryFor(ws)
   let value: unknown
   try {

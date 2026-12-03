@@ -28,7 +28,7 @@ import {
 import { addedIssues, describe as describeLayer, lint, pendingSave, type Filters, type Pattern } from '@dotgui/kit/query'
 import { specCommand } from './spec'
 import { gitDiffCommand } from './changes'
-import { commit, qCommand, queryFor } from './q'
+import { commit, runScript, queryFor } from './script'
 
 export function help(): string {
   const g = CMD
@@ -62,16 +62,16 @@ edit      ${g} set${design} <target> key=value… (key= removes)   target: handl
 filters   find, set, text, delete (or remove) and duplicate also pick layers by what they are, on this screen or --screen all:
           ${g} set${design} col --name 'Card*' radius=12      ${g} text${design} --name Title "Hi"      ${g} find${design} instance --of button
           --name --text --of (component) --uses ($token or style) --fill --stroke --role; values match exactly, 'Card*' or '/re/'
-query     ${g} q${design} "<lines>"             several steps at once, with @dotgui/kit/query: $(selector, filters) and chainable changes
-          ${g} q${design} "$('instance', { of: 'button' }).set({ radius: 12 })"     lines on stdin with -; one save at the end
+run       ${g} run${design} "<query>"           several steps at once, with @dotgui/kit/query: $(selector, filters) and chainable changes
+          ${g} run${design} "$('instance', { of: 'button' }).set({ radius: 12 })"   query on stdin with -; one save at the end
           the full reference: @dotgui/kit/query's CHEATSHEET.md
 check     ${g} lint${design}                     lint the screen against its library, and the board (overlap, half x/y) with several screens
           ${g} diff${design}                     what changed since the first edit (a folder) or since git HEAD (a zipped .gui); --raw for lines
           ${g} diff${design} <git ref>           what changed since a commit: "Card: radius 8→12", "new screen: Settings" (--raw for lines)
           ${g} undo${design}                     put back the last edit (folders only; a zipped .gui's history is git)
 format    ${g} spec [tag|attribute]        the element reference, one tag or attribute at a time
-Markup, json and query lines can come on stdin instead ('-'). Edits that add lint errors aren't written (--force writes anyway);
---dry-run on any edit says what would change, and what lint would add, without writing.
+Markup, json and queries can come on stdin instead ('-'). Edits that add lint errors aren't written (--force writes anyway);
+--dry-run on any edit (and run) says what would change, and what lint would add, without writing.
 ${g === 'gx' ? '' : 'A zipped .gui is repacked after an edit and its preview.webp redrawn; --no-preview skips the redraw.\n'}Add --lib to find to search the library (only its tokens' values can change, with ${g} token). --limit N shows more results.`
 }
 
@@ -80,7 +80,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role'])
+const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -218,7 +218,7 @@ function lintNext(ws: Workspace, next: string, nextLibrary?: string) {
 // ── Filters on the simple commands ──
 // `gui set app.gui col --name 'Card*' radius=12`: with a filter (or --screen
 // all), find/set/text/delete/duplicate select through @dotgui/kit/query, the
-// same engine as `gui q`. Without one, they work exactly as before.
+// same engine as `gui run`. Without one, they work exactly as before.
 
 const FILTER_FLAGS = ['name', 'of', 'uses', 'fill', 'stroke', 'role'] as const
 const FILTERED_COMMANDS = new Set(['find', 'set', 'text', 'delete', 'duplicate'])
@@ -316,7 +316,11 @@ export async function run(argv: string[]): Promise<string[]> {
   const args = parseArgs(rest)
   // The design comes first when it's named: app.gui, a folder, a .guix.
   const target = args.positional.length && isDesignPath(args.positional[0]) ? args.positional.shift() : undefined
-  const screen = flag(args, 'screen')
+  // --within is the same as --screen (a screen, or all); a handle means inside that layer.
+  const within = flag(args, 'within')
+  if (within !== undefined && flag(args, 'screen') !== undefined && within !== flag(args, 'screen')) fail('give --within or --screen, not both (they mean the same)')
+  const inside = within !== undefined && /^\d+(\.\d+)*$/.test(within) ? within : undefined
+  const screen = inside ? undefined : within ?? flag(args, 'screen')
   const filters = FILTERED_COMMANDS.has(command) ? filtersOf(command, args) : null
   // Every screen: find, or an edit that selects through query.
   if (screen === 'all' && command !== 'find' && !(FILTERED_COMMANDS.has(command) && command !== 'find')) {
@@ -337,11 +341,12 @@ export async function run(argv: string[]): Promise<string[]> {
 
   const ws = loadDesign(target, options)
   const [a] = args.positional
-  if (command === 'q') {
-    return qCommand(ws, input(a), { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
+  if (command === 'run') {
+    return runScript(ws, input(a), { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
   }
-  if (filters || (screen === 'all' && FILTERED_COMMANDS.has(command) && command !== 'find')) {
-    return filtered(ws, command, args, { ...filters, ...(screen === 'all' ? { screen: 'all' } : {}) }, limit)
+  if (filters || inside || (screen === 'all' && FILTERED_COMMANDS.has(command) && command !== 'find')) {
+    if (inside && !FILTERED_COMMANDS.has(command)) fail(`--within <handle> works with find, set, text, delete and duplicate`)
+    return filtered(ws, command, args, { ...filters, ...(screen === 'all' ? { screen: 'all' } : {}), ...(inside ? { within: inside } : {}) }, limit)
   }
   switch (command) {
     case 'context':

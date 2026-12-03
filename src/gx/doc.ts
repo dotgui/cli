@@ -292,7 +292,7 @@ export async function checkBoard(ws: Workspace): Promise<void> {
   await checkBoardChanges(ws.store, { [name]: inStyleOf(ws.markup, ws.doc) })
 }
 
-/** The same check for several screens' new markup at once (`gui q`), by screen name. */
+/** The same check for several screens' new markup at once (`gui run`), by screen name. */
 export async function checkBoardChanges(store: Store, changed: Record<string, string>): Promise<void> {
   if (store.screens().length < 2) return
   const moved = Object.entries(changed).some(([name, next]) => {
