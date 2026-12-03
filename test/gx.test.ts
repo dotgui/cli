@@ -650,3 +650,11 @@ test('gui resolve and gui audit --screen', () => {
   expect(out).toContain('"date picker"  missing   nothing in the design; build it with role="date-picker"')
   expect(ok(['audit', d.design, '--screen', 'settings'])).toContain('covered 1 of 2 screens')
 })
+
+test('gui render --layer draws one layer, small', () => {
+  const d = fresh('folder')
+  const out = path.join(ROOT, `card-${counter}.png`)
+  expect(ok(['render', d.design, '--layer', 'col[name="Card"]', '-o', out])).toContain('col[name="Card"] at 16,58 358×72 · scale 1')
+  const png = readFileSync(out)
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([374, 88])
+})

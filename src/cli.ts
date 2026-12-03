@@ -83,8 +83,12 @@ program
 
 program
   .command('render <file>')
-  .description('rasterize to an image')
+  .description('rasterize to an image; --layer <handle|selector> draws one layer on its own')
   .option('-o, --out <path>', 'output image path')
+  .option('--layer <target>', 'one layer: a handle (2.1) or a selector')
+  .option('--screen <name>', 'the screen the layer is on')
+  .option('--scale <n>', 'device pixels per pixel (default 1 for a layer)')
+  .option('--padding <n>', 'pixels around the layer (default 8)')
   .action((file, opts) => renderCommand(file, opts))
 
 program
