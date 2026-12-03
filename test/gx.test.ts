@@ -474,3 +474,24 @@ test('gui run: a $.save() in the script is harmless; the CLI still saves at the 
   expect(d.screen()).toContain('<col name="Card" w="fill" radius="12"')
   expect(d.screen('settings.guix')).toContain('label="Done"')
 })
+
+describe('gui audit', () => {
+  test('every screen, ids, fixes and the coverage line; --only and --json', () => {
+    const d = fresh('folder')
+    const out = ok(['audit', d.design])
+    expect(out).toContain('error a11y:b95a  text #6b7280 on #f3f4f6: 4.4:1, below 4.5:1 ×2\n      at design.guix 2.1.1, 2.2.1')
+    expect(out).toEndWith('covered 2 of 2 screens · 4 findings (a11y 1, values 3)\n')
+    expect(ok(['audit', d.design, '--only', 'values'])).toEndWith('· 3 findings (values 3)\n')
+    expect(JSON.parse(ok(['audit', d.design, '--json'])).covered).toBe(2)
+    expect(gui(['audit', d.design, '--only', 'colour']).err).toContain('unknown category "colour"')
+  })
+
+  test('--check fails while a finding remains and passes once it is fixed', () => {
+    const d = fresh('folder')
+    const check = gui(['audit', d.design, '--check', 'a11y:b95a'])
+    expect(check.code).toBe(1)
+    expect(check.err).toContain('remains  a11y:b95a')
+    ok(['set', ...d.edit, 'text', '--fill', '#6B7280', 'fill=#374151'])
+    expect(ok(['audit', d.design, '--check', 'a11y:b95a'])).toBe('resolved a11y:b95a\ncovered 2 of 2 screens · nothing remains\n')
+  })
+})

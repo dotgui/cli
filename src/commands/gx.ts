@@ -7,7 +7,7 @@
 export const GX_COMMANDS = new Set([
   'map', 'screens', 'outline', 'find', 'show', 'inspect', 'refs', 'tokens', 'styles', 'components', 'hardcoded', 'context', 'spec',
   'set', 'text', 'replace', 'insert', 'delete', 'remove', 'duplicate', 'move', 'wrap', 'unwrap', 'tokenize', 'rename', 'token', 'componentize', 'apply',
-  'run',
+  'run', 'audit',
   'diff', 'undo',
 ])
 
@@ -17,6 +17,7 @@ Look and edit in small steps (handles like 4.0.2 are layer paths; full guide: gu
   edit   gui set|text|replace|insert|delete|duplicate|move|wrap|unwrap|tokenize|rename|token|componentize|apply <design> …
          filters pick layers by what they are: gui set app.gui col --name 'Card*' radius=12   (--of --text --uses --fill --role)
   run    gui run <design> "<query>"   several steps in one go: $('col', { name: 'Card 2' }).duplicate()…   (script on stdin with -)
+  audit  gui audit <design> [--only values,drift,a11y,tokens,components] [--json]   every screen; --check [ids] fails while they remain
   check  gui lint <design>   gui diff <design> [<git ref>]   gui undo <design>
   format gui spec [tag|attribute]
   <design> is app.gui, a folder-form .gui, a folder of .guix files, or a .guix; left out, the screen in this folder.

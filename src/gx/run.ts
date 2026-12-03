@@ -32,6 +32,7 @@ import {
   tokensCommand,
 } from '@dotgui/kit/query'
 import { addedIssues, describe as describeLayer, lint, pendingSave, type Filters, type Pattern } from '@dotgui/kit/query'
+import { audit, auditCheck, auditText, AUDIT_CATEGORIES, type AuditCategory } from '@dotgui/kit/analyze'
 import { specCommand } from './spec'
 import { gitDiffCommand } from './changes'
 import { commit, runScript, queryFor } from './script'
@@ -86,7 +87,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within'])
+const VALUE_FLAGS = new Set(['depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -196,6 +197,30 @@ async function applyOps(ws: Workspace, ops: Op[], force: boolean, dryRun = false
   const note = await ws.store.flush()
   // Said outright, so the agent doesn't spend a turn on lint or diff.
   return [...lines, `${force ? 'saved (not lint-checked: --force)' : 'saved; lint-checked, no new errors'}${note ? ` · ${note}` : ''}`]
+}
+
+/**
+ * `gui audit`: every screen, every category (or --only), findings with ids.
+ * `--check [ids]` says which remain, and fails while any does (with no ids:
+ * while any error-level finding does).
+ */
+function auditCommand(ws: Workspace, args: Args, limit: number | undefined): string[] {
+  const only = flag(args, 'only')?.split(',').map((item) => item.trim()) as AuditCategory[] | undefined
+  for (const category of only ?? []) if (!AUDIT_CATEGORIES.includes(category)) fail(`unknown category "${category}"; categories: ${AUDIT_CATEGORIES.join(', ')}`)
+  const minUses = numberFlag(args, 'min-uses')
+  const result = audit(ws, { only, minUses })
+  if (args.flags.has('check')) {
+    const { remaining, resolved } = auditCheck(result, args.positional)
+    const lines = [
+      ...resolved.map((id) => `resolved ${id}`),
+      ...remaining.map((item) => `remains  ${item.id}  ${item.title}`),
+      `covered ${result.covered} of ${result.total} screens · ${remaining.length ? `${remaining.length} remain` : 'nothing remains'}`,
+    ]
+    if (remaining.length) fail(lines.join('\n'))
+    return lines
+  }
+  if (args.flags.has('json')) return [JSON.stringify(result)]
+  return auditText(result, { limit })
 }
 
 /** What the ops would change, and what lint would add, without writing. */
@@ -380,6 +405,7 @@ export async function run(argv: string[]): Promise<string[]> {
 
   const ws = loadDesign(target, options)
   const [a] = args.positional
+  if (command === 'audit') return auditCommand(ws, args, limit)
   if (command === 'run') {
     return runScript(ws, input(a), { force: args.flags.has('force'), dryRun: args.flags.has('dry-run') })
   }
