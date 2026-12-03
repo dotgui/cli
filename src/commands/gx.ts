@@ -7,7 +7,7 @@
 export const GX_COMMANDS = new Set([
   'map', 'screens', 'outline', 'find', 'show', 'inspect', 'refs', 'tokens', 'styles', 'components', 'hardcoded', 'context', 'spec',
   'set', 'text', 'replace', 'insert', 'delete', 'remove', 'duplicate', 'move', 'wrap', 'unwrap', 'tokenize', 'rename', 'token', 'componentize', 'apply',
-  'run', 'audit', 'similar', 'values', 'landmarks', 'flows', 'promote', 'swap', 'screen',
+  'run', 'audit', 'similar', 'values', 'landmarks', 'flows', 'promote', 'swap', 'screen', 'checkpoint', 'checkpoints', 'restore', 'commands', 'reference',
   'diff', 'undo',
 ])
 
@@ -25,6 +25,8 @@ Look and edit in small steps (handles like 4.0.2 are layer paths; full guide: gu
          gui tokenize <design> --auto [--near 24]   library, look-alikes onto components, a similar group into one component, raw colours into tokens
   screen gui screen <design> add <name> [--from <screen>] [--size 390x844] · duplicate <screen> <name> · rename <screen> <name> · delete <screen>
   audit  gui audit <design> [--only values,drift,a11y,nav,tokens,components] [--json]   every screen; --check [ids] fails while they remain
+  keep   gui checkpoint <design> [name] · gui checkpoints · gui restore <design> <name> · gui diff <design> --since <name>
+  agents gui reference (the cheat sheet for prompts) · gui commands [--read-only|--writes|--json]
   check  gui lint <design>   gui diff <design> [<git ref>]   gui undo <design>
   format gui spec [tag|attribute]
   <design> is app.gui, a folder-form .gui, a folder of .guix files, or a .guix; left out, the screen in this folder.

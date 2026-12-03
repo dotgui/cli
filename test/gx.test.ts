@@ -582,3 +582,24 @@ for (const form of ['folder', 'zip'] as const) {
     })
   })
 }
+
+for (const form of ['folder', 'zip'] as const) {
+  test(`${form} form: checkpoint, diff --since, restore`, () => {
+    const d = fresh(form)
+    const name = `t${counter}`
+    expect(ok(['checkpoint', d.design, name])).toStartWith(`checkpoint ${name}: 2 screens and the library`)
+    ok(['set', ...d.edit, 'col', '--name', 'Card', 'radius=20'])
+    ok(['screen', ...d.edit, 'add', '03-new'])
+    expect(ok(['diff', d.design, '--since', name])).toBe(`new screen: New (03-new.guix)\nCart (design.guix):\n  Card: radius 8→20 · 2.1\n`)
+    expect(ok(['restore', ...d.edit, name])).toContain(`restored ${name}: design.guix, 03-new.guix (removed)`)
+    expect(ok(['diff', d.design, '--since', name])).toBe(`no changes since ${name}\n`)
+    expect(gui(['restore', d.design, 'nope']).err).toContain('no checkpoint nope')
+  })
+}
+
+test('gui commands and gui reference', () => {
+  expect(ok(['commands', '--read-only']).split('\n')).toContain('audit')
+  expect(ok(['commands', '--writes']).split('\n')).toContain('run')
+  expect(JSON.parse(ok(['commands', '--json'])).find((item: { name: string }) => item.name === 'set')).toEqual({ name: 'set', writes: true })
+  expect(ok(['reference'])).toStartWith('# gui — reference for agents')
+})

@@ -38,6 +38,8 @@ import {
 import { addedIssues, describe as describeLayer, lint, pendingSave, type Filters, type Pattern } from '@dotgui/kit/query'
 import { audit, auditCheck, auditText, AUDIT_CATEGORIES, similar, similarText, values, valuesText, designMap, flows, flowsText, landmarks, landmarksText, type AuditCategory, type ValuesPart } from '@dotgui/kit/analyze'
 import { specCommand } from './spec'
+import { checkpoint, checkpoints, diffSince, restore } from './checkpoints'
+import agentReference from './agent-reference.md' with { type: 'text' }
 import { gitDiffCommand } from './changes'
 import { commit, runScript, queryFor } from './script'
 import type { Query } from '@dotgui/kit/query'
@@ -93,7 +95,7 @@ interface Args {
   flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['component', 'near', 'title', 'from', 'size', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
+const VALUE_FLAGS = new Set(['component', 'near', 'title', 'from', 'size', 'since', 'depth', 'limit', 'type', 'at', 'after', 'before', 'in', 'file', 'screen', 'name', 'also', 'target', 'of', 'uses', 'fill', 'stroke', 'role', 'within', 'only', 'min-uses'])
 const SHORT_FLAGS: Record<string, string> = { t: 'text', v: 'value', d: 'depth', n: 'limit' }
 
 function parseArgs(argv: string[]): Args {
@@ -203,6 +205,31 @@ async function applyOps(ws: Workspace, ops: Op[], force: boolean, dryRun = false
   const note = await ws.store.flush()
   // Said outright, so the agent doesn't spend a turn on lint or diff.
   return [...lines, `${force ? 'saved (not lint-checked: --force)' : 'saved; lint-checked, no new errors'}${note ? ` · ${note}` : ''}`]
+}
+
+/** Every command, and whether it can change the design (a host allows the rest without asking). */
+const COMMANDS: Array<[string, boolean]> = [
+  ['map', false], ['screens', false], ['outline', false], ['find', false], ['show', false], ['inspect', false], ['refs', false],
+  ['tokens', false], ['styles', false], ['components', false], ['hardcoded', false], ['context', false], ['spec', false],
+  ['audit', false], ['similar', false], ['values', false], ['landmarks', false], ['flows', false], ['diff', false],
+  ['checkpoints', false], ['commands', false], ['reference', false], ['read', false], ['info', false], ['lint', false],
+  ['render', false], ['open', false],
+  ['set', true], ['text', true], ['replace', true], ['insert', true], ['delete', true], ['remove', true], ['duplicate', true],
+  ['move', true], ['wrap', true], ['unwrap', true], ['tokenize', true], ['rename', true], ['token', true], ['componentize', true],
+  ['apply', true], ['run', true], ['promote', true], ['swap', true], ['screen', true], ['undo', true], ['restore', true],
+  ['checkpoint', true], ['write', true], ['add', true], ['rm', true], ['set-preview', true], ['pack', true], ['unpack', true],
+  ['setup', true], ['skill', true],
+]
+
+function commandsList(argv: string[]): string[] {
+  if (argv.includes('--json')) return [JSON.stringify(COMMANDS.map(([name, writes]) => ({ name, writes })))]
+  if (argv.includes('--read-only')) return COMMANDS.filter(([, writes]) => !writes).map(([name]) => name)
+  if (argv.includes('--writes')) return COMMANDS.filter(([, writes]) => writes).map(([name]) => name)
+  return [
+    `read   ${COMMANDS.filter(([, writes]) => !writes).map(([name]) => name).join(' ')}`,
+    `write  ${COMMANDS.filter(([, writes]) => writes).map(([name]) => name).join(' ')}`,
+    'lint --fix and render -o write too: lint --fix the design, render an image file. --read-only, --writes or --json for one list.',
+  ]
 }
 
 /** A screen's file name: `checkout` → `checkout.guix`; letters, digits, dots, dashes and underscores only. */
@@ -486,6 +513,8 @@ export async function run(argv: string[]): Promise<string[]> {
   if (!command || command === 'help' || command === '--help' || command === '-h') return [help()]
   if (rest.includes('--help') || rest.includes('-h')) return [help()]
   if (command === 'spec') return specCommand(rest[0])
+  if (command === 'reference') return [agentReference.trimEnd()]
+  if (command === 'commands') return commandsList(rest)
   const args = parseArgs(rest)
   // The design comes first when it's named: app.gui, a folder, a .guix.
   const target = args.positional.length && isDesignPath(args.positional[0]) ? args.positional.shift() : undefined
@@ -516,6 +545,7 @@ export async function run(argv: string[]): Promise<string[]> {
   const limit = numberFlag(args, 'limit')
   const options = { file: flag(args, 'file'), screen: screen === 'all' ? undefined : screen, noPreview: args.flags.has('no-preview') }
 
+  if (command === 'diff' && flag(args, 'since') !== undefined) return diffSince(loadDesign(target, options), flag(args, 'since')!, { raw: args.flags.has('raw') })
   if (command === 'diff') {
     const ref = args.positional[0]
     if (ref === undefined) {
@@ -530,6 +560,9 @@ export async function run(argv: string[]): Promise<string[]> {
   const [a] = args.positional
   if (command === 'audit') return auditCommand(ws, args, limit)
   if (command === 'screen') return screenCommand(ws, args)
+  if (command === 'checkpoint') return checkpoint(ws, a)
+  if (command === 'checkpoints') return checkpoints(ws)
+  if (command === 'restore') return restore(ws, need(a, 'restore <design> <checkpoint>'))
   // Filters plus where to look (--within all, or inside a handle).
   const where = (given: Filters | null): Filters => ({ ...given, ...(screen === 'all' ? { screen: 'all' } : {}), ...(inside ? { within: inside } : {}) })
   // Design-system edits through query: promote, swap, componentize a similar group, tokenize --auto.
